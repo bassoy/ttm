@@ -28,6 +28,10 @@
 #include "tags.h"
 #include "cases.h"
 
+// omp.h comes first: blis.h of AOCL includes it inside extern "C", which GCC 15 rejects
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #ifdef USE_OPENBLAS
 #include <cblas.h>

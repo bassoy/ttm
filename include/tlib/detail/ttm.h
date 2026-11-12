@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <thread>
 #include <functional>
+#include <utility>
 
 #include "mtm.h"
 #include "tags.h"
@@ -33,6 +34,11 @@
 #include "strides.h"
 #include "index.h"
 
+
+// omp.h comes first: blis.h of AOCL includes it inside extern "C", which GCC 15 rejects
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #ifdef USE_OPENBLAS
 #include <cblas.h>
@@ -46,10 +52,6 @@
 #ifdef USE_BLIS
 #include <blis.h>
 #include <cblas.h>
-#endif
-
-#ifdef _OPENMP
-#include <omp.h>
 #endif
 
 #include <cstdlib>
@@ -165,6 +167,85 @@ inline void set_omp_nested()
 #endif
 #endif
 }
+
+/* @brief Sets the number of BLAS threads for the calling thread
+ *
+ * MKL keeps the value per thread. OpenBLAS and BLIS keep one value for all threads,
+ * so every thread of a team must pass the same number.
+ *
+ * \param num number of BLAS threads, at least one
+*/
+inline void set_blas_threads_local(unsigned num)
+{
+#ifdef USE_MKL
+    mkl_set_num_threads_local(int(num));
+#else
+    set_blas_threads(num);
+#endif
+}
+
+/* @brief Resets the BLAS threads of the calling thread to the global value (MKL only) */
+inline void reset_blas_threads_local()
+{
+#ifdef USE_MKL
+    mkl_set_num_threads_local(0);
+#endif
+}
+
+/* @brief Splits the cores into loop threads and BLAS threads per loop thread
+ *
+ * The product of both never exceeds the number of cores.
+ * With ploop = 0, the loop gets as many threads as it has independent iterations, at most all cores.
+ *
+ * \param ploop requested number of loop threads, or 0
+ * \param iterations number of independent loop iterations
+ * \returns pair (loop threads, BLAS threads per loop thread)
+*/
+inline std::pair<unsigned,unsigned> split_threads(unsigned ploop, std::size_t iterations)
+{
+    if(ploop == 0u)
+        ploop = unsigned(std::min<std::size_t>(iterations, cores));
+    ploop = std::clamp(ploop, 1u, cores);
+    return {ploop, std::max(1u, cores/ploop)};
+}
+
+/* @brief Enables nested parallelism while it exists and restores the previous state afterwards
+ *
+ * Needed when parallel loops call multithreaded BLAS.
+ * MKL runs single-threaded inside a parallel region unless its dynamic adjustment is off.
+*/
+class nested_parallelism
+{
+public:
+    nested_parallelism()
+    {
+#ifdef _OPENMP
+        levels_ = omp_get_max_active_levels();
+        omp_set_max_active_levels(std::max(levels_, 2));
+#endif
+#ifdef USE_MKL
+        dynamic_ = mkl_get_dynamic();
+        mkl_set_dynamic(0);
+#endif
+    }
+
+    ~nested_parallelism()
+    {
+#ifdef _OPENMP
+        omp_set_max_active_levels(levels_);
+#endif
+#ifdef USE_MKL
+        mkl_set_dynamic(dynamic_);
+#endif
+    }
+
+    nested_parallelism(nested_parallelism const&) = delete;
+    nested_parallelism& operator=(nested_parallelism const&) = delete;
+
+private:
+    [[maybe_unused]] int levels_  = 1;
+    [[maybe_unused]] int dynamic_ = 1;
+};
 
 
 /* @brief Computes number of elements between modes start and finish
@@ -770,140 +851,91 @@ inline void ttm(
 
 
 
-// only parallelize the outer dimensions
+// parallelize the outer dimensions with ploop threads, each calling gemm with cores/ploop threads
 template<class value_t, class size_t>
 inline void ttm(
         parallel_policy::parallel_loop_blas_t, slicing_policy::slice_t, fusion_policy::all_t,
+        unsigned const q, unsigned const p, unsigned const ploop,
+        const value_t *a, size_t const*const na, size_t const*const wa, size_t const*const pia,
+        const value_t *b, size_t const*const nb, size_t const*const pib,
+              value_t *c, size_t const*const nc, size_t const*const wc
+        )
+{
+    auto is_cm = pib[0] == 1;
+    if(!is_case<8>(p,q,pia)){
+        set_blas_threads_max();
+
+        if(is_cm)
+            mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
+        else
+            mtm_rm(q, p,  a, na, pia, b, nb, c, nc );
+    }
+    else {
+        assert(is_case<8>(p,q,pia));
+        assert(p>2);
+        assert(q>0);
+
+        auto const qh = inverse_mode(pia, pia+p, q);
+
+        // outer = n[pi[qh+1]] * n[pi[qh+2]] * ... * n[pi[p]]
+        auto const outer = product(na, pia, qh+1,p+1);
+
+        // w[pi[q]]  = 1 * n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]]
+        auto const wao = wa[pia[qh]-1];
+        auto const wco = wc[pia[qh]-1];
+
+        // inner = n[pi[2]] * ... * n[pi[qh-1]] with pi[qh] = q
+        auto const inner = product(na, pia, 2, qh);
+
+        auto const wai = na[pia[0]-1];
+        auto const wci = nc[pia[0]-1];
+
+        auto m      = nc[q-1];
+        auto nq     = na[q-1];
+        auto n1     = na[pia[0]-1];
+        auto wq     = wa[q-1];
+
+        using namespace std::placeholders;
+        auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   n1,m,nq,   wq, m,wq); // a,b,c
+        auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,n1,nq,   nq,wq,wq); // b,a,c
+
+        // ompthreads * blasthreads <= cores, otherwise the threads oversubscribe the cores
+        auto const threads     = split_threads(ploop, outer*inner);
+        auto const ompthreads  = threads.first;
+        auto const blasthreads = threads.second;
+        auto const nested      = nested_parallelism{};
+
+        #pragma omp parallel num_threads(ompthreads) proc_bind(spread)
+        {
+            set_blas_threads_local(blasthreads);
+
+            #pragma omp for schedule(static) collapse(2)
+            for(size_t k = 0u; k < outer; ++k){
+                for(size_t j = 0u; j < inner; ++j){
+                    auto aa = a+k*wao + j*wai;
+                    auto cc = c+k*wco + j*wci;
+
+                    if(is_cm) gemm_col(aa, b, cc);
+                    else      gemm_row(aa, b, cc);
+                }
+            }
+
+            reset_blas_threads_local();
+        }
+    }
+}
+
+// parallelize the outer dimensions, the loop gets as many threads as it has iterations
+template<class value_t, class size_t>
+inline void ttm(
+        parallel_policy::parallel_loop_blas_t pp, slicing_policy::slice_t sp, fusion_policy::all_t fp,
         unsigned const q, unsigned const p,
         const value_t *a, size_t const*const na, size_t const*const wa, size_t const*const pia,
         const value_t *b, size_t const*const nb, size_t const*const pib,
               value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
-    set_omp_nested();
-    auto is_cm = pib[0] == 1;
-    if(!is_case<8>(p,q,pia)){
-        set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-
-        if(is_cm)
-            mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
-        else
-            mtm_rm(q, p,  a, na, pia, b, nb, c, nc );
-    }
-    else {
-        assert(is_case<8>(p,q,pia));
-        assert(p>2);
-        assert(q>0);
-
-        auto const qh = inverse_mode(pia, pia+p, q);
-
-        // outer = n[pi[qh+1]] * n[pi[qh+2]] * ... * n[pi[p]]
-        auto const outer = product(na, pia, qh+1,p+1);
-
-        // w[pi[q]]  = 1 * n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]]
-        auto const wao = wa[pia[qh]-1];
-        auto const wco = wc[pia[qh]-1];
-
-        // inner = n[pi[2]] * ... * n[pi[qh-1]] with pi[qh] = q
-        auto const inner = product(na, pia, 2, qh);
-
-        auto const wai = na[pia[0]-1];
-        auto const wci = nc[pia[0]-1];
-
-        auto m      = nc[q-1];
-        auto nq     = na[q-1];
-        auto n1     = na[pia[0]-1];
-        auto wq     = wa[q-1];
-
-        using namespace std::placeholders;
-        auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   n1,m,nq,   wq, m,wq); // a,b,c
-        auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,n1,nq,   nq,wq,wq); // b,a,c
-
-        #pragma omp parallel for schedule(static) collapse(2) num_threads(cores) proc_bind(spread)
-        for(size_t k = 0u; k < outer; ++k){
-            for(size_t j = 0u; j < inner; ++j){
-                auto aa = a+k*wao + j*wai;
-                auto cc = c+k*wco + j*wci;
-
-                set_blas_threads_max();
-                assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-
-                if(is_cm) gemm_col(aa, b, cc);
-                else      gemm_row(aa, b, cc);
-            }
-        }
-    }
-}
-
-// only parallelize the outer dimensions
-template<class value_t, class size_t>
-inline void ttm(
-        parallel_policy::parallel_loop_blas_t, slicing_policy::slice_t, fusion_policy::all_t,
-        unsigned const q, unsigned const p, double ratio,
-        const value_t *a, size_t const*const na, size_t const*const wa, size_t const*const pia,
-        const value_t *b, size_t const*const nb, size_t const*const pib,
-              value_t *c, size_t const*const nc, size_t const*const wc
-        )
-{
-    set_omp_nested();
-    auto is_cm = pib[0] == 1;
-    if(!is_case<8>(p,q,pia)){
-        set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-
-        if(is_cm)
-            mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
-        else
-            mtm_rm(q, p,  a, na, pia, b, nb, c, nc );
-    }
-    else {
-        assert(is_case<8>(p,q,pia));
-        assert(p>2);
-        assert(q>0);
-
-        auto const qh = inverse_mode(pia, pia+p, q);
-
-        // outer = n[pi[qh+1]] * n[pi[qh+2]] * ... * n[pi[p]]
-        auto const outer = product(na, pia, qh+1,p+1);
-
-        // w[pi[q]]  = 1 * n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]]
-        auto const wao = wa[pia[qh]-1];
-        auto const wco = wc[pia[qh]-1];
-
-        // inner = n[pi[2]] * ... * n[pi[qh-1]] with pi[qh] = q
-        auto const inner = product(na, pia, 2, qh);
-
-        auto const wai = na[pia[0]-1];
-        auto const wci = nc[pia[0]-1];
-
-        auto m      = nc[q-1];
-        auto nq     = na[q-1];
-        auto n1     = na[pia[0]-1];
-        auto wq     = wa[q-1];
-
-        using namespace std::placeholders;
-        auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   n1,m,nq,   wq, m,wq); // a,b,c
-        auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,n1,nq,   nq,wq,wq); // b,a,c
-        
-        
-        const auto ompthreads = unsigned (double(cores)*ratio);
-        const auto blasthreads = unsigned (double(cores)*(1.0-ratio));        
-
-        #pragma omp parallel for schedule(static) collapse(2) num_threads(ompthreads) proc_bind(spread)
-        for(size_t k = 0u; k < outer; ++k){
-            for(size_t j = 0u; j < inner; ++j){
-                auto aa = a+k*wao + j*wai;
-                auto cc = c+k*wco + j*wci;
-
-                set_blas_threads(blasthreads);
-                assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-
-                if(is_cm) gemm_col(aa, b, cc);
-                else      gemm_row(aa, b, cc);
-            }
-        }
-    }
+    ttm(pp, sp, fp, q, p, 0u, a, na, wa, pia, b, nb, pib, c, nc, wc);
 }
 
 
@@ -1196,124 +1228,85 @@ inline void ttm(
 
 
 
+// parallelize the outer dimensions with ploop threads, each calling gemm with cores/ploop threads
 template<class value_t, class size_t>
 inline void ttm(
         parallel_policy::parallel_loop_blas_t, slicing_policy::subtensor_t, fusion_policy::all_t,
+        unsigned const q, unsigned const p, unsigned const ploop,
+        const value_t *a, size_t const*const na, size_t const*const wa, size_t const*const pia,
+        const value_t *b, size_t const*const nb, size_t const*const pib,
+              value_t *c, size_t const*const nc, size_t const*const wc
+        )
+{
+    auto is_cm = pib[0] == 1;
+
+    if(!is_case<8>(p,q,pia)){
+        set_blas_threads_max();
+        if(is_cm)
+            mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
+        else
+            mtm_rm(q, p,  a, na, pia, b, nb, c, nc );
+    }
+    else {
+        assert(is_case<8>(p,q,pia));
+        assert(q>0);
+        assert(p>2);
+
+        auto const qh = inverse_mode(pia, pia+p, q);
+
+        // num = n[pi[qh+1]] * n[pi[qh+2]] * ... * n[pi[p]]
+        auto const num = product(na, pia, qh+1,p+1);
+
+        // w[pi[q]]  = 1 * n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]]
+        auto const waq = wa[pia[qh]-1];
+        auto const wcq = wc[pia[qh]-1];
+
+        // num = n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]] with pi[qh] = q
+        auto const nnq = product(na, pia, 1, qh);
+
+        auto m      = nc[q-1];
+        auto nq     = na[q-1];
+
+        using namespace std::placeholders;
+        auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   nnq,m,nq,   nnq, m,nnq); // a,b,c
+        auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,nnq,nq,   nq,nnq,nnq); // b,a,c
+
+        // ompthreads * blasthreads <= cores, otherwise the threads oversubscribe the cores
+        auto const threads     = split_threads(ploop, num);
+        auto const ompthreads  = threads.first;
+        auto const blasthreads = threads.second;
+        auto const nested      = nested_parallelism{};
+
+        #pragma omp parallel num_threads(ompthreads) proc_bind(spread)
+        {
+            set_blas_threads_local(blasthreads);
+
+            #pragma omp for schedule(static)
+            for(size_t k = 0u; k < num; ++k){
+                auto aa = a+k*waq;
+                auto cc = c+k*wcq;
+
+                if(is_cm) gemm_col(aa, b, cc);
+                else      gemm_row(aa, b, cc);
+            }
+
+            reset_blas_threads_local();
+        }
+    }
+}
+
+
+// parallelize the outer dimensions, the loop gets as many threads as it has iterations
+template<class value_t, class size_t>
+inline void ttm(
+        parallel_policy::parallel_loop_blas_t pp, slicing_policy::subtensor_t sp, fusion_policy::all_t fp,
         unsigned const q, unsigned const p,
         const value_t *a, size_t const*const na, size_t const*const wa, size_t const*const pia,
         const value_t *b, size_t const*const nb, size_t const*const pib,
               value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
-    set_omp_nested();
-    auto is_cm = pib[0] == 1;
-
-    if(!is_case<8>(p,q,pia)){
-        set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-        if(is_cm)
-            mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
-        else
-            mtm_rm(q, p,  a, na, pia, b, nb, c, nc );
-    }
-    else {
-        assert(is_case<8>(p,q,pia));
-        assert(q>0);
-        assert(p>2);
-
-        auto const qh = inverse_mode(pia, pia+p, q);
-
-        // num = n[pi[qh+1]] * n[pi[qh+2]] * ... * n[pi[p]]
-        auto const num = product(na, pia, qh+1,p+1);
-
-        // w[pi[q]]  = 1 * n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]]
-        auto const waq = wa[pia[qh]-1];
-        auto const wcq = wc[pia[qh]-1];
-
-        // num = n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]] with pi[qh] = q
-        auto const nnq = product(na, pia, 1, qh);
-
-        auto m      = nc[q-1];
-        auto nq     = na[q-1];
-
-        using namespace std::placeholders;
-        auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   nnq,m,nq,   nnq, m,nnq); // a,b,c
-        auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,nnq,nq,   nq,nnq,nnq); // b,a,c
-
-        #pragma omp parallel for schedule(dynamic) num_threads(cores) proc_bind(spread)
-        for(size_t k = 0u; k < num; ++k){
-            auto aa = a+k*waq;
-            auto cc = c+k*wcq;
-
-            set_blas_threads_max();
-            assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-            
-            if(is_cm) gemm_col(aa, b, cc);
-            else      gemm_row(aa, b, cc);
-        }
-    }
-}
-
-
-template<class value_t, class size_t>
-inline void ttm(
-        parallel_policy::parallel_loop_blas_t, slicing_policy::subtensor_t, fusion_policy::all_t,
-        unsigned const q, unsigned const p, double ratio,
-        const value_t *a, size_t const*const na, size_t const*const wa, size_t const*const pia,
-        const value_t *b, size_t const*const nb, size_t const*const pib,
-              value_t *c, size_t const*const nc, size_t const*const wc
-        )
-{
-    set_omp_nested();
-    auto is_cm = pib[0] == 1;
-
-    if(!is_case<8>(p,q,pia)){
-        set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-        if(is_cm)
-            mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
-        else
-            mtm_rm(q, p,  a, na, pia, b, nb, c, nc );
-    }
-    else {
-        assert(is_case<8>(p,q,pia));
-        assert(q>0);
-        assert(p>2);
-
-        auto const qh = inverse_mode(pia, pia+p, q);
-
-        // num = n[pi[qh+1]] * n[pi[qh+2]] * ... * n[pi[p]]
-        auto const num = product(na, pia, qh+1,p+1);
-
-        // w[pi[q]]  = 1 * n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]]
-        auto const waq = wa[pia[qh]-1];
-        auto const wcq = wc[pia[qh]-1];
-
-        // num = n[pi[1]] * n[pi[2]] * ... * n[pi[qh-1]] with pi[qh] = q
-        auto const nnq = product(na, pia, 1, qh);
-
-        auto m      = nc[q-1];
-        auto nq     = na[q-1];
-
-        using namespace std::placeholders;
-        auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   nnq,m,nq,   nnq, m,nnq); // a,b,c
-        auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,nnq,nq,   nq,nnq,nnq); // b,a,c
-        
-        const auto ompthreads = unsigned (double(cores)*ratio);
-        const auto blasthreads = unsigned (double(cores)*(1.0-ratio));
-
-        #pragma omp parallel for schedule(static) num_threads(ompthreads) proc_bind(spread)
-        for(size_t k = 0u; k < num; ++k){
-            auto aa = a+k*waq;
-            auto cc = c+k*wcq;
-
-            set_blas_threads(blasthreads);
-            assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
-
-            if(is_cm) gemm_col(aa, b, cc);
-            else      gemm_row(aa, b, cc);
-        }
-    }
+    ttm(pp, sp, fp, q, p, 0u, a, na, wa, pia, b, nb, pib, c, nc, wc);
 }
 
 

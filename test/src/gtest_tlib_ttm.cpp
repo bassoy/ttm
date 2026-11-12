@@ -134,8 +134,9 @@ ttm_check(
 }
 
 
-template<class value_type, class size_type, class execution_policy, class slicing_policy, class fusion_policy, unsigned rank>
-inline void check_tensor_times_matrix(const size_type init, const size_type steps)
+// extra arguments are passed to detail::ttm after the order p, e.g. the number of loop threads
+template<class value_type, class size_type, class execution_policy, class slicing_policy, class fusion_policy, unsigned rank, class ... extra_t>
+inline void check_tensor_times_matrix(const size_type init, const size_type steps, extra_t ... extra)
 {
 
     auto init_v  = std::vector<size_type>(rank,init );
@@ -212,11 +213,18 @@ inline void check_tensor_times_matrix(const size_type init, const size_type step
 
 
                 {
-                    ttm(ep,sp,fp,  
-                        q,p,
-                        a.data(), na.data(), wa.data(), pia.data(),
-                        b.data(), nb.data(), rm.data(),
-                        c.data(), nc.data(), wc.data());
+                    if constexpr (sizeof...(extra) == 0)
+                        ttm(ep,sp,fp,
+                            q,p,
+                            a.data(), na.data(), wa.data(), pia.data(),
+                            b.data(), nb.data(), rm.data(),
+                            c.data(), nc.data(), wc.data());
+                    else
+                        detail::ttm(ep,sp,fp,
+                            unsigned(q),unsigned(p), extra...,
+                            a.data(), na.data(), wa.data(), pia.data(),
+                            b.data(), nb.data(), rm.data(),
+                            c.data(), nc.data(), wc.data());
                         
                     bool test = ttm_check(p,q,qh, 0u,0u,
                                           a, na, wa, pia,
@@ -226,11 +234,18 @@ inline void check_tensor_times_matrix(const size_type init, const size_type step
 
 
                 {
-                    ttm(ep,sp,fp,  
-                        q,p,
-                        a.data(), na.data(), wa.data(), pia.data(),
-                        b.data(), nb.data(), cm.data(),
-                        c.data(), nc.data(), wc.data());
+                    if constexpr (sizeof...(extra) == 0)
+                        ttm(ep,sp,fp,
+                            q,p,
+                            a.data(), na.data(), wa.data(), pia.data(),
+                            b.data(), nb.data(), cm.data(),
+                            c.data(), nc.data(), wc.data());
+                    else
+                        detail::ttm(ep,sp,fp,
+                            unsigned(q),unsigned(p), extra...,
+                            a.data(), na.data(), wa.data(), pia.data(),
+                            b.data(), nb.data(), cm.data(),
+                            c.data(), nc.data(), wc.data());
                         
                     bool test = ttm_check(p,q,qh, 0u,0u,
                                           a, na, wa, pia,
@@ -467,3 +482,49 @@ TEST(TensorTimesMatrix, BatchedGemmSubtensorOuterFusion)
 
 }
 #endif
+
+
+TEST(TensorTimesMatrix, ParallelLoopParallelGemmSliceAllFusionThreadSplits)
+{
+    using vt = double;
+    using st = std::size_t;
+    using ep = parallel_policy::parallel_loop_blas_t;
+    using sp = slicing_policy::slice_t;
+    using fp = fusion_policy::all_t;
+
+    // 0 picks the split automatically, a split larger than the cores is clamped
+    for(auto ploop : {0u, 1u, 2u, 3u, detail::cores, 2u*detail::cores}){
+        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3, ploop);
+        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3, ploop);
+    }
+}
+
+
+TEST(TensorTimesMatrix, ParallelLoopParallelGemmSubtensorAllFusionThreadSplits)
+{
+    using vt = double;
+    using st = std::size_t;
+    using ep = parallel_policy::parallel_loop_blas_t;
+    using sp = slicing_policy::subtensor_t;
+    using fp = fusion_policy::all_t;
+
+    for(auto ploop : {0u, 1u, 2u, 3u, detail::cores, 2u*detail::cores}){
+        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3, ploop);
+        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3, ploop);
+    }
+}
+
+
+TEST(SplitThreads, ProductNeverExceedsCores)
+{
+    using detail::cores;
+    for(auto ploop : {0u, 1u, 2u, 3u, cores/2u, cores, 2u*cores})
+        for(auto iterations : {std::size_t{1}, std::size_t{2}, std::size_t{cores}, std::size_t{1000}}){
+            auto const [pl, pb] = detail::split_threads(ploop, iterations);
+            EXPECT_GE(pl, 1u);
+            EXPECT_GE(pb, 1u);
+            EXPECT_LE(pl*pb, cores);
+            if(ploop == 0u)
+                EXPECT_EQ(pl, std::min<std::size_t>(iterations, cores));
+        }
+}
