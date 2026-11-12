@@ -170,27 +170,39 @@ inline void set_omp_nested()
 
 /* @brief Sets the number of inner BLAS threads that each thread of an outer parallel loop uses
  *
- * MKL keeps the value per thread. OpenBLAS and BLIS keep one value for all threads,
- * so every thread of a team must pass the same number.
+ * Every thread of the team creates one object at the start of the parallel region.
+ * MKL keeps the value per thread, so the destructor restores the previous value of the thread.
+ * Otherwise a later par-loop or par-blas call on the same pooled thread would still use it.
+ * OpenBLAS and BLIS keep one value for all threads, so every thread must pass the same number.
+ * Their destructor does nothing, since each variant sets its global BLAS threads before computing.
  *
  * \param num number of BLAS threads, at least one
 */
-inline void set_inner_blas_threads(unsigned num)
+class inner_blas_threads
 {
+public:
+    explicit inner_blas_threads(unsigned num)
+    {
 #ifdef USE_MKL
-    mkl_set_num_threads_local(int(num));
+        previous_ = mkl_set_num_threads_local(int(num));
 #else
-    set_blas_threads(num);
+        set_blas_threads(num);
 #endif
-}
+    }
 
-/* @brief Resets the inner BLAS threads of the calling thread to the global value (MKL only) */
-inline void reset_inner_blas_threads()
-{
+    ~inner_blas_threads()
+    {
 #ifdef USE_MKL
-    mkl_set_num_threads_local(0);
+        mkl_set_num_threads_local(previous_);
 #endif
-}
+    }
+
+    inner_blas_threads(inner_blas_threads const&) = delete;
+    inner_blas_threads& operator=(inner_blas_threads const&) = delete;
+
+private:
+    [[maybe_unused]] int previous_ = 0;
+};
 
 /* @brief Splits the cores into loop threads and BLAS threads per loop thread
  *
@@ -907,7 +919,7 @@ inline void ttm(
 
         #pragma omp parallel num_threads(omp_threads) proc_bind(spread)
         {
-            set_inner_blas_threads(blas_threads);
+            auto const inner_blas = inner_blas_threads{blas_threads};
 
             #pragma omp for schedule(static) collapse(2)
             for(size_t k = 0u; k < outer; ++k){
@@ -919,8 +931,6 @@ inline void ttm(
                     else      gemm_row(aa, b, cc);
                 }
             }
-
-            reset_inner_blas_threads();
         }
     }
 }
@@ -1279,7 +1289,7 @@ inline void ttm(
 
         #pragma omp parallel num_threads(omp_threads) proc_bind(spread)
         {
-            set_inner_blas_threads(blas_threads);
+            auto const inner_blas = inner_blas_threads{blas_threads};
 
             #pragma omp for schedule(static)
             for(size_t k = 0u; k < num; ++k){
@@ -1289,8 +1299,6 @@ inline void ttm(
                 if(is_cm) gemm_col(aa, b, cc);
                 else      gemm_row(aa, b, cc);
             }
-
-            reset_inner_blas_threads();
         }
     }
 }
