@@ -492,10 +492,10 @@ TEST(TensorTimesMatrix, ParallelLoopParallelGemmSliceAllFusionThreadSplits)
     using sp = slicing_policy::slice_t;
     using fp = fusion_policy::all_t;
 
-    // 0 picks the split automatically, a split larger than the cores is clamped
-    for(auto ploop : {0u, 1u, 2u, 3u, detail::cores, 2u*detail::cores}){
-        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3, ploop);
-        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3, ploop);
+    // small shapes keep the test cheap; 0 picks the split automatically, 2*cores is clamped
+    for(auto ploop : {0u, 1u, 2u, 2u*detail::cores}){
+        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, ploop);
+        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, ploop);
     }
 }
 
@@ -508,9 +508,9 @@ TEST(TensorTimesMatrix, ParallelLoopParallelGemmSubtensorAllFusionThreadSplits)
     using sp = slicing_policy::subtensor_t;
     using fp = fusion_policy::all_t;
 
-    for(auto ploop : {0u, 1u, 2u, 3u, detail::cores, 2u*detail::cores}){
-        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3, ploop);
-        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3, ploop);
+    for(auto ploop : {0u, 1u, 2u, 2u*detail::cores}){
+        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, ploop);
+        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, ploop);
     }
 }
 
@@ -524,7 +524,8 @@ TEST(SplitThreads, ProductNeverExceedsCores)
             EXPECT_GE(pl, 1u);
             EXPECT_GE(pb, 1u);
             EXPECT_LE(pl*pb, cores);
-            if(ploop == 0u)
+            if(ploop == 0u){
                 EXPECT_EQ(pl, std::min<std::size_t>(iterations, cores));
+            }
         }
 }

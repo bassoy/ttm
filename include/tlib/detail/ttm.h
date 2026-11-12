@@ -168,14 +168,14 @@ inline void set_omp_nested()
 #endif
 }
 
-/* @brief Sets the number of BLAS threads for the calling thread
+/* @brief Sets the number of inner BLAS threads that each thread of an outer parallel loop uses
  *
  * MKL keeps the value per thread. OpenBLAS and BLIS keep one value for all threads,
  * so every thread of a team must pass the same number.
  *
  * \param num number of BLAS threads, at least one
 */
-inline void set_blas_threads_local(unsigned num)
+inline void set_inner_blas_threads(unsigned num)
 {
 #ifdef USE_MKL
     mkl_set_num_threads_local(int(num));
@@ -184,8 +184,8 @@ inline void set_blas_threads_local(unsigned num)
 #endif
 }
 
-/* @brief Resets the BLAS threads of the calling thread to the global value (MKL only) */
-inline void reset_blas_threads_local()
+/* @brief Resets the inner BLAS threads of the calling thread to the global value (MKL only) */
+inline void reset_inner_blas_threads()
 {
 #ifdef USE_MKL
     mkl_set_num_threads_local(0);
@@ -899,15 +899,15 @@ inline void ttm(
         auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   n1,m,nq,   wq, m,wq); // a,b,c
         auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,n1,nq,   nq,wq,wq); // b,a,c
 
-        // ompthreads * blasthreads <= cores, otherwise the threads oversubscribe the cores
-        auto const threads     = split_threads(ploop, outer*inner);
-        auto const ompthreads  = threads.first;
-        auto const blasthreads = threads.second;
-        auto const nested      = nested_parallelism{};
+        // omp_threads * blas_threads <= cores, otherwise the threads oversubscribe the cores
+        auto const threads      = split_threads(ploop, outer*inner);
+        auto const omp_threads  = threads.first;
+        auto const blas_threads = threads.second;
+        auto const nested       = nested_parallelism{};
 
-        #pragma omp parallel num_threads(ompthreads) proc_bind(spread)
+        #pragma omp parallel num_threads(omp_threads) proc_bind(spread)
         {
-            set_blas_threads_local(blasthreads);
+            set_inner_blas_threads(blas_threads);
 
             #pragma omp for schedule(static) collapse(2)
             for(size_t k = 0u; k < outer; ++k){
@@ -920,7 +920,7 @@ inline void ttm(
                 }
             }
 
-            reset_blas_threads_local();
+            reset_inner_blas_threads();
         }
     }
 }
@@ -1271,15 +1271,15 @@ inline void ttm(
         auto gemm_col = std::bind(gemm_col_tr2::run<value_t>,_1,_2,_3,   nnq,m,nq,   nnq, m,nnq); // a,b,c
         auto gemm_row = std::bind(gemm_row::    run<value_t>,_2,_1,_3,   m,nnq,nq,   nq,nnq,nnq); // b,a,c
 
-        // ompthreads * blasthreads <= cores, otherwise the threads oversubscribe the cores
-        auto const threads     = split_threads(ploop, num);
-        auto const ompthreads  = threads.first;
-        auto const blasthreads = threads.second;
-        auto const nested      = nested_parallelism{};
+        // omp_threads * blas_threads <= cores, otherwise the threads oversubscribe the cores
+        auto const threads      = split_threads(ploop, num);
+        auto const omp_threads  = threads.first;
+        auto const blas_threads = threads.second;
+        auto const nested       = nested_parallelism{};
 
-        #pragma omp parallel num_threads(ompthreads) proc_bind(spread)
+        #pragma omp parallel num_threads(omp_threads) proc_bind(spread)
         {
-            set_blas_threads_local(blasthreads);
+            set_inner_blas_threads(blas_threads);
 
             #pragma omp for schedule(static)
             for(size_t k = 0u; k < num; ++k){
@@ -1290,7 +1290,7 @@ inline void ttm(
                 else      gemm_row(aa, b, cc);
             }
 
-            reset_blas_threads_local();
+            reset_inner_blas_threads();
         }
     }
 }
