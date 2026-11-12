@@ -493,9 +493,9 @@ TEST(TensorTimesMatrix, ParallelLoopParallelGemmSliceAllFusionThreadSplits)
     using fp = fusion_policy::all_t;
 
     // small shapes keep the test cheap; 0 picks the split automatically, 2*cores is clamped
-    for(auto ploop : {0u, 1u, 2u, 2u*detail::cores}){
-        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, ploop);
-        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, ploop);
+    for(auto loop_threads : {0u, 1u, 2u, 2u*detail::cores}){
+        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, loop_threads);
+        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, loop_threads);
     }
 }
 
@@ -508,9 +508,9 @@ TEST(TensorTimesMatrix, ParallelLoopParallelGemmSubtensorAllFusionThreadSplits)
     using sp = slicing_policy::subtensor_t;
     using fp = fusion_policy::all_t;
 
-    for(auto ploop : {0u, 1u, 2u, 2u*detail::cores}){
-        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, ploop);
-        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, ploop);
+    for(auto loop_threads : {0u, 1u, 2u, 2u*detail::cores}){
+        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, loop_threads);
+        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, loop_threads);
     }
 }
 
@@ -518,14 +518,14 @@ TEST(TensorTimesMatrix, ParallelLoopParallelGemmSubtensorAllFusionThreadSplits)
 TEST(SplitThreads, ProductNeverExceedsCores)
 {
     using detail::cores;
-    for(auto ploop : {0u, 1u, 2u, 3u, cores/2u, cores, 2u*cores})
+    for(auto loop_threads : {0u, 1u, 2u, 3u, cores/2u, cores, 2u*cores})
         for(auto iterations : {std::size_t{1}, std::size_t{2}, std::size_t{cores}, std::size_t{1000}}){
-            auto const [pl, pb] = detail::split_threads(ploop, iterations);
-            EXPECT_GE(pl, 1u);
-            EXPECT_GE(pb, 1u);
-            EXPECT_LE(pl*pb, cores);
-            if(ploop == 0u){
-                EXPECT_EQ(pl, std::min<std::size_t>(iterations, cores));
+            auto const split = detail::split_threads(loop_threads, iterations);
+            EXPECT_GE(split.loop_threads, 1u);
+            EXPECT_GE(split.blas_threads, 1u);
+            EXPECT_LE(split.loop_threads*split.blas_threads, cores);
+            if(loop_threads == 0u){
+                EXPECT_EQ(split.loop_threads, std::min<std::size_t>(iterations, cores));
             }
         }
 }
@@ -541,5 +541,18 @@ TEST(SplitThreads, InnerBlasThreadsRestoreMklValue)
     }
     EXPECT_EQ(mkl_get_max_threads(), 3);
     mkl_set_num_threads_local(0);
+}
+#endif
+
+
+#ifdef __linux__
+TEST(SplitThreads, CoresWithinAffinityMask)
+{
+    auto mask = cpu_set_t{};
+    CPU_ZERO(&mask);
+    ASSERT_EQ(sched_getaffinity(0, sizeof(mask), &mask), 0);
+    auto const cores = detail::cores;
+    EXPECT_GE(cores, 1u);
+    EXPECT_LE(cores, unsigned(CPU_COUNT(&mask)));
 }
 #endif
