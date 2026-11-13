@@ -1,0 +1,381 @@
+===== b_aocl none
+mode=none OMP_PLACES=- OMP_PROC_BIND=-
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libgomp.so.1
+places=0:
+main: tid=24 mask={0,1,2,3}
+loop T0: tid=24 place=-1 partition=[] mask={0,1,2,3}
+loop T1: tid=26 place=-1 partition=[] mask={0,1,2,3}
+  omp inner of T0: tid=24 place=-1 mask={0,1,2,3}
+  omp inner of T1: tid=28 place=-1 mask={0,1,2,3}
+  omp inner of T0: tid=27 place=-1 mask={0,1,2,3}
+  omp inner of T1: tid=26 place=-1 mask={0,1,2,3}
+phase 0 (gemm only in T0): running threads
+  tid=24 samples=1183 masks: {0,1,2,3}(100%) cpus: 0(85%) 1(14%)
+  tid=26 samples=35 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=29 samples=69 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=30 samples=83 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=31 samples=80 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=32 samples=87 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=33 samples=62 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=34 samples=66 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=35 samples=67 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=36 samples=76 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=37 samples=67 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=38 samples=71 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=39 samples=78 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=40 samples=70 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=41 samples=67 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=42 samples=137 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=43 samples=120 masks: {0,1,2,3}(100%) cpus: 0(100%)
+phase 1 (gemm only in T1): running threads
+  tid=24 samples=225 masks: {0,1,2,3}(100%) cpus: 0(85%) 1(14%)
+  tid=26 samples=1589 masks: {0,1,2,3}(100%) cpus: 2(16%) 3(83%)
+  tid=44 samples=120 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=45 samples=63 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=46 samples=125 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=47 samples=122 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=48 samples=81 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=49 samples=77 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=50 samples=77 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=51 samples=120 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=52 samples=119 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=53 samples=121 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=54 samples=121 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=55 samples=117 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=56 samples=133 masks: {0,1,2,3}(100%) cpus: 2(95%) 3(4%)
+  tid=57 samples=80 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=58 samples=71 masks: {0,1,2,3}(100%) cpus: 1(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=24 samples=1624 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=26 samples=1683 masks: {0,1,2,3}(100%) cpus: 2(14%) 3(85%)
+  tid=59 samples=107 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=60 samples=101 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=61 samples=94 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=62 samples=142 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=63 samples=68 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=64 samples=91 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=65 samples=92 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=66 samples=115 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=67 samples=114 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=68 samples=107 masks: {0,1,2,3}(100%) cpus: 2(53%) 3(46%)
+  tid=69 samples=80 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=70 samples=112 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=71 samples=112 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=72 samples=158 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=73 samples=149 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=74 samples=98 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=75 samples=94 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=76 samples=127 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=77 samples=105 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=78 samples=105 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=79 samples=107 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=80 samples=139 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=81 samples=171 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=82 samples=161 masks: {0,1,2,3}(99%) {}(0%) cpus: 2(100%)
+  tid=83 samples=162 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=84 samples=92 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=85 samples=120 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=86 samples=175 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=87 samples=116 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=88 samples=117 masks: {0,1,2,3}(100%) cpus: 3(100%)
+===== b_aocl threads
+mode=threads OMP_PLACES=threads OMP_PROC_BIND=spread,close
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libgomp.so.1
+places=4: [0] [1] [2] [3]
+main: tid=89 mask={0}
+loop T0: tid=89 place=0 partition=[0,1] mask={0}
+loop T1: tid=91 place=2 partition=[2,3] mask={2}
+  omp inner of T1: tid=91 place=2 mask={2}
+  omp inner of T1: tid=93 place=3 mask={3}
+  omp inner of T0: tid=92 place=1 mask={1}
+  omp inner of T0: tid=89 place=0 mask={0}
+phase 0 (gemm only in T0): running threads
+  tid=89 samples=1720 masks: {0}(100%) cpus: 0(100%)
+  tid=91 samples=20 masks: {2}(100%) cpus: 2(100%)
+  tid=94 samples=106 masks: {1}(100%) cpus: 1(100%)
+  tid=95 samples=112 masks: {1}(100%) cpus: 1(100%)
+  tid=96 samples=128 masks: {1}(100%) cpus: 1(100%)
+  tid=97 samples=114 masks: {1}(100%) cpus: 1(100%)
+  tid=98 samples=109 masks: {1}(100%) cpus: 1(100%)
+  tid=99 samples=115 masks: {1}(100%) cpus: 1(100%)
+  tid=100 samples=116 masks: {1}(100%) cpus: 1(100%)
+  tid=101 samples=112 masks: {1}(100%) cpus: 1(100%)
+  tid=102 samples=108 masks: {1}(100%) cpus: 1(100%)
+  tid=103 samples=122 masks: {1}(100%) cpus: 1(100%)
+  tid=104 samples=123 masks: {1}(100%) cpus: 1(100%)
+  tid=105 samples=110 masks: {1}(100%) cpus: 1(100%)
+  tid=106 samples=120 masks: {1}(100%) cpus: 1(100%)
+  tid=107 samples=122 masks: {1}(100%) cpus: 1(100%)
+  tid=108 samples=114 masks: {1}(100%) cpus: 1(100%)
+phase 1 (gemm only in T1): running threads
+  tid=89 samples=16 masks: {0}(100%) cpus: 0(100%)
+  tid=91 samples=1726 masks: {2}(100%) cpus: 2(100%)
+  tid=109 samples=115 masks: {3}(100%) cpus: 3(100%)
+  tid=110 samples=113 masks: {3}(100%) cpus: 3(100%)
+  tid=111 samples=114 masks: {3}(100%) cpus: 3(100%)
+  tid=112 samples=119 masks: {3}(100%) cpus: 3(100%)
+  tid=113 samples=113 masks: {3}(100%) cpus: 3(100%)
+  tid=114 samples=125 masks: {3}(100%) cpus: 3(100%)
+  tid=115 samples=113 masks: {3}(100%) cpus: 3(100%)
+  tid=116 samples=108 masks: {3}(100%) cpus: 3(100%)
+  tid=117 samples=111 masks: {3}(100%) cpus: 3(100%)
+  tid=118 samples=117 masks: {3}(100%) cpus: 3(100%)
+  tid=119 samples=117 masks: {3}(100%) cpus: 3(100%)
+  tid=120 samples=120 masks: {3}(100%) cpus: 3(100%)
+  tid=121 samples=111 masks: {3}(100%) cpus: 3(100%)
+  tid=122 samples=114 masks: {3}(100%) cpus: 3(100%)
+  tid=123 samples=115 masks: {3}(100%) cpus: 3(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=89 samples=1756 masks: {0}(100%) cpus: 0(100%)
+  tid=91 samples=1602 masks: {2}(100%) cpus: 2(100%)
+  tid=124 samples=104 masks: {3}(100%) cpus: 3(100%)
+  tid=125 samples=100 masks: {1}(100%) cpus: 1(100%)
+  tid=126 samples=111 masks: {3}(100%) cpus: 3(100%)
+  tid=127 samples=105 masks: {1}(100%) cpus: 1(100%)
+  tid=128 samples=100 masks: {3}(100%) cpus: 3(100%)
+  tid=129 samples=93 masks: {1}(100%) cpus: 1(100%)
+  tid=130 samples=98 masks: {3}(100%) cpus: 3(100%)
+  tid=131 samples=101 masks: {1}(100%) cpus: 1(100%)
+  tid=132 samples=100 masks: {3}(100%) cpus: 3(100%)
+  tid=133 samples=104 masks: {1}(100%) cpus: 1(100%)
+  tid=134 samples=109 masks: {3}(100%) cpus: 3(100%)
+  tid=135 samples=103 masks: {1}(100%) cpus: 1(100%)
+  tid=136 samples=105 masks: {3}(100%) cpus: 3(100%)
+  tid=137 samples=108 masks: {1}(100%) cpus: 1(100%)
+  tid=138 samples=109 masks: {3}(100%) cpus: 3(100%)
+  tid=139 samples=112 masks: {1}(100%) cpus: 1(100%)
+  tid=140 samples=111 masks: {3}(100%) cpus: 3(100%)
+  tid=141 samples=106 masks: {1}(100%) cpus: 1(100%)
+  tid=142 samples=106 masks: {3}(100%) cpus: 3(100%)
+  tid=143 samples=104 masks: {3}(100%) cpus: 3(100%)
+  tid=144 samples=92 masks: {1}(100%) cpus: 1(100%)
+  tid=145 samples=110 masks: {3}(100%) cpus: 3(100%)
+  tid=146 samples=124 masks: {1}(100%) cpus: 1(100%)
+  tid=147 samples=110 masks: {3}(100%) cpus: 3(100%)
+  tid=148 samples=115 masks: {1}(100%) cpus: 1(100%)
+  tid=149 samples=106 masks: {3}(100%) cpus: 3(100%)
+  tid=150 samples=122 masks: {1}(100%) cpus: 1(100%)
+  tid=151 samples=110 masks: {3}(100%) cpus: 3(100%)
+  tid=152 samples=124 masks: {1}(100%) cpus: 1(100%)
+  tid=153 samples=119 masks: {1}(100%) cpus: 1(100%)
+===== b_aocl cores
+mode=cores OMP_PLACES=cores OMP_PROC_BIND=spread,close
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libgomp.so.1
+places=2: [0,1] [2,3]
+main: tid=154 mask={0,1}
+loop T1: tid=156 place=1 partition=[1] mask={2,3}
+loop T0: tid=154 place=0 partition=[0] mask={0,1}
+  omp inner of T0: tid=154 place=0 mask={0,1}
+  omp inner of T1: tid=156 place=1 mask={2,3}
+  omp inner of T0: tid=158 place=0 mask={0,1}
+  omp inner of T1: tid=157 place=1 mask={2,3}
+phase 0 (gemm only in T0): running threads
+  tid=154 samples=1785 masks: {0,1}(100%) cpus: 0(27%) 1(72%)
+  tid=156 samples=19 masks: {2,3}(100%) cpus: 2(100%)
+  tid=159 samples=115 masks: {0,1}(100%) cpus: 0(100%)
+  tid=160 samples=115 masks: {0,1}(100%) cpus: 0(100%)
+  tid=161 samples=121 masks: {0,1}(100%) cpus: 0(35%) 1(64%)
+  tid=162 samples=123 masks: {0,1}(100%) cpus: 0(65%) 1(34%)
+  tid=163 samples=123 masks: {0,1}(100%) cpus: 0(100%)
+  tid=164 samples=115 masks: {0,1}(100%) cpus: 0(100%)
+  tid=165 samples=125 masks: {0,1}(100%) cpus: 0(100%)
+  tid=166 samples=116 masks: {0,1}(100%) cpus: 0(95%) 1(4%)
+  tid=167 samples=118 masks: {0,1}(100%) cpus: 0(100%)
+  tid=168 samples=126 masks: {0,1}(100%) cpus: 0(100%)
+  tid=169 samples=110 masks: {0,1}(100%) cpus: 1(100%)
+  tid=170 samples=118 masks: {0,1}(100%) cpus: 1(100%)
+  tid=171 samples=116 masks: {0,1}(100%) cpus: 1(100%)
+  tid=172 samples=113 masks: {0,1}(100%) cpus: 0(100%)
+  tid=173 samples=122 masks: {0,1}(100%) cpus: 0(100%)
+phase 1 (gemm only in T1): running threads
+  tid=154 samples=18 masks: {0,1}(100%) cpus: 0(55%) 1(44%)
+  tid=156 samples=1875 masks: {2,3}(100%) cpus: 2(67%) 3(32%)
+  tid=174 samples=115 masks: {2,3}(100%) cpus: 3(100%)
+  tid=175 samples=127 masks: {2,3}(100%) cpus: 3(100%)
+  tid=176 samples=157 masks: {2,3}(100%) cpus: 2(100%)
+  tid=177 samples=116 masks: {2,3}(100%) cpus: 3(100%)
+  tid=178 samples=119 masks: {2,3}(100%) cpus: 3(100%)
+  tid=179 samples=129 masks: {2,3}(100%) cpus: 3(100%)
+  tid=180 samples=125 masks: {2,3}(100%) cpus: 3(100%)
+  tid=181 samples=128 masks: {2,3}(100%) cpus: 3(100%)
+  tid=182 samples=121 masks: {2,3}(100%) cpus: 3(100%)
+  tid=183 samples=146 masks: {2,3}(100%) cpus: 2(100%)
+  tid=184 samples=120 masks: {2,3}(100%) cpus: 2(100%)
+  tid=185 samples=114 masks: {2,3}(100%) cpus: 2(100%)
+  tid=186 samples=116 masks: {2,3}(100%) cpus: 2(100%)
+  tid=187 samples=118 masks: {2,3}(100%) cpus: 2(100%)
+  tid=188 samples=123 masks: {2,3}(100%) cpus: 2(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=154 samples=1782 masks: {0,1}(100%) cpus: 0(100%)
+  tid=156 samples=1765 masks: {2,3}(100%) cpus: 2(77%) 3(22%)
+  tid=189 samples=102 masks: {2,3}(100%) cpus: 2(100%)
+  tid=190 samples=115 masks: {0,1}(100%) cpus: 1(100%)
+  tid=191 samples=152 masks: {0,1}(100%) cpus: 0(100%)
+  tid=192 samples=109 masks: {2,3}(100%) cpus: 2(100%)
+  tid=193 samples=111 masks: {2,3}(100%) cpus: 2(100%)
+  tid=194 samples=140 masks: {0,1}(100%) cpus: 0(100%)
+  tid=195 samples=117 masks: {2,3}(100%) cpus: 3(100%)
+  tid=196 samples=117 masks: {0,1}(100%) cpus: 1(100%)
+  tid=197 samples=139 masks: {2,3}(100%) cpus: 2(100%)
+  tid=198 samples=158 masks: {0,1}(100%) cpus: 0(100%)
+  tid=199 samples=111 masks: {2,3}(100%) cpus: 3(100%)
+  tid=200 samples=113 masks: {0,1}(100%) cpus: 1(100%)
+  tid=201 samples=141 masks: {2,3}(100%) cpus: 2(100%)
+  tid=202 samples=110 masks: {0,1}(100%) cpus: 1(100%)
+  tid=203 samples=104 masks: {2,3}(100%) cpus: 3(100%)
+  tid=204 samples=107 masks: {0,1}(100%) cpus: 1(100%)
+  tid=205 samples=101 masks: {2,3}(100%) cpus: 3(100%)
+  tid=206 samples=117 masks: {0,1}(100%) cpus: 1(100%)
+  tid=207 samples=111 masks: {2,3}(100%) cpus: 3(100%)
+  tid=208 samples=117 masks: {0,1}(100%) cpus: 1(100%)
+  tid=209 samples=111 masks: {2,3}(100%) cpus: 3(100%)
+  tid=210 samples=112 masks: {0,1}(100%) cpus: 1(100%)
+  tid=211 samples=103 masks: {2,3}(100%) cpus: 3(100%)
+  tid=212 samples=113 masks: {0,1}(100%) cpus: 1(100%)
+  tid=213 samples=131 masks: {2,3}(100%) cpus: 2(100%)
+  tid=214 samples=154 masks: {0,1}(100%) cpus: 0(100%)
+  tid=215 samples=115 masks: {2,3}(100%) cpus: 3(100%)
+  tid=216 samples=137 masks: {2,3}(100%) cpus: 2(100%)
+  tid=217 samples=129 masks: {0,1}(100%) cpus: 0(87%) 1(12%)
+  tid=218 samples=123 masks: {0,1}(100%) cpus: 1(100%)
+===== b_mkl none
+mode=none OMP_PLACES=- OMP_PROC_BIND=-
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libomp.so.5
+places=1: [0,1,2,3]
+main: tid=219 mask={0,1,2,3}
+loop T0: tid=219 place=0 partition=[0] mask={0,1,2,3}
+  omp inner of T0: tid=219 place=0 mask={0,1,2,3}
+  omp inner of T0: tid=222 place=0 mask={0,1,2,3}
+loop T1: tid=221 place=0 partition=[0] mask={0,1,2,3}
+  omp inner of T1: tid=221 place=0 mask={0,1,2,3}
+  omp inner of T1: tid=222 place=0 mask={0,1,2,3}
+phase 0 (gemm only in T0): running threads
+  tid=219 samples=1546 masks: {0,1,2,3}(100%) cpus: 3(100%)
+  tid=221 samples=25 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=222 samples=1546 masks: {0,1,2,3}(100%) cpus: 1(100%)
+phase 1 (gemm only in T1): running threads
+  tid=219 samples=69 masks: {0,1,2,3}(100%) cpus: 2(8%) 3(91%)
+  tid=221 samples=1894 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=222 samples=1894 masks: {0,1,2,3}(100%) cpus: 1(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=219 samples=1881 masks: {0,1,2,3}(100%) cpus: 2(100%)
+  tid=221 samples=1881 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=222 samples=1881 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=223 samples=1880 masks: {0,1,2,3}(100%) cpus: 3(100%)
+===== b_mkl threads
+mode=threads OMP_PLACES=threads OMP_PROC_BIND=spread,close
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libomp.so.5
+places=4: [0] [1] [2] [3]
+main: tid=224 mask={0}
+loop T0: tid=224 place=0 partition=[0,1] mask={0}
+  omp inner of T0: tid=224 place=0 mask={0}
+  omp inner of T0: tid=227 place=1 mask={1}
+loop T1: tid=226 place=2 partition=[2,3] mask={2}
+  omp inner of T1: tid=226 place=2 mask={2}
+  omp inner of T1: tid=227 place=3 mask={3}
+phase 0 (gemm only in T0): running threads
+  tid=224 samples=1977 masks: {0}(100%) cpus: 0(100%)
+  tid=226 samples=41 masks: {2}(100%) cpus: 2(100%)
+  tid=227 samples=1974 masks: {1}(100%) cpus: 1(100%)
+phase 1 (gemm only in T1): running threads
+  tid=224 samples=93 masks: {0}(100%) cpus: 0(100%)
+  tid=226 samples=1862 masks: {2}(100%) cpus: 2(100%)
+  tid=227 samples=1862 masks: {3}(100%) cpus: 3(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=224 samples=1780 masks: {0}(100%) cpus: 0(100%)
+  tid=226 samples=1780 masks: {2}(100%) cpus: 2(100%)
+  tid=227 samples=1779 masks: {1}(99%) {3}(0%) cpus: 1(99%) 3(0%)
+  tid=228 samples=1779 masks: {3}(100%) cpus: 3(100%)
+===== b_mkl cores
+mode=cores OMP_PLACES=cores OMP_PROC_BIND=spread,close
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libomp.so.5
+places=2: [0,1] [2,3]
+main: tid=229 mask={0,1}
+loop T0: tid=229 place=0 partition=[0] mask={0,1}
+loop T1: tid=231 place=1 partition=[1] mask={2,3}
+  omp inner of T0: tid=229 place=0 mask={0,1}
+  omp inner of T1: tid=231 place=1 mask={2,3}
+  omp inner of T0: tid=232 place=0 mask={0,1}
+  omp inner of T1: tid=233 place=1 mask={2,3}
+phase 0 (gemm only in T0): running threads
+  tid=229 samples=1830 masks: {0,1}(100%) cpus: 1(100%)
+  tid=231 samples=58 masks: {2,3}(100%) cpus: 3(100%)
+  tid=232 samples=1826 masks: {0,1}(100%) cpus: 0(95%) 1(4%)
+phase 1 (gemm only in T1): running threads
+  tid=229 samples=31 masks: {0,1}(100%) cpus: 1(100%)
+  tid=231 samples=1814 masks: {2,3}(100%) cpus: 2(100%)
+  tid=232 samples=1814 masks: {2,3}(100%) cpus: 2(3%) 3(96%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=229 samples=1720 masks: {0,1}(100%) cpus: 1(100%)
+  tid=231 samples=1720 masks: {2,3}(100%) cpus: 2(77%) 3(22%)
+  tid=232 samples=1720 masks: {0,1}(100%) cpus: 0(100%)
+  tid=233 samples=1720 masks: {2,3}(100%) cpus: 3(100%)
+===== b_openblas none
+mode=none OMP_PLACES=- OMP_PROC_BIND=-
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libgomp.so.1
+places=0:
+main: tid=234 mask={0,1,2,3}
+loop T0: tid=234 place=-1 partition=[] mask={0,1,2,3}
+loop T1: tid=239 place=-1 partition=[] mask={0,1,2,3}
+  omp inner of T0: tid=234 place=-1 mask={0,1,2,3}
+  omp inner of T0: tid=240 place=-1 mask={0,1,2,3}
+  omp inner of T1: tid=239 place=-1 mask={0,1,2,3}
+  omp inner of T1: tid=241 place=-1 mask={0,1,2,3}
+phase 0 (gemm only in T0): running threads
+  tid=234 samples=829 masks: {0,1,2,3}(100%) cpus: 2(83%) 3(16%)
+  tid=235 samples=829 masks: {0,1,2,3}(100%) cpus: 0(100%)
+  tid=239 samples=47 masks: {0,1,2,3}(100%) cpus: 0(8%) 1(55%) 2(6%) 3(29%)
+phase 1 (gemm only in T1): running threads
+  tid=234 samples=38 masks: {0,1,2,3}(100%) cpus: 1(39%) 2(60%)
+  tid=235 samples=786 masks: {0,1,2,3}(100%) cpus: 0(98%) 2(0%) 3(1%)
+  tid=239 samples=786 masks: {0,1,2,3}(100%) cpus: 3(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=234 samples=760 masks: {0,1,2,3}(100%) cpus: 0(2%) 2(0%) 3(97%)
+  tid=235 samples=1487 masks: {0,1,2,3}(100%) cpus: 1(100%)
+  tid=239 samples=735 masks: {0,1,2,3}(100%) cpus: 3(100%)
+===== b_openblas threads
+mode=threads OMP_PLACES=threads OMP_PROC_BIND=spread,close
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libgomp.so.1
+places=4: [0] [1] [2] [3]
+main: tid=242 mask={0}
+loop T0: tid=242 place=0 partition=[0,1] mask={0}
+loop T1: tid=247 place=2 partition=[2,3] mask={2}
+  omp inner of T1: tid=247 place=2 mask={2}
+  omp inner of T1: tid=249 place=3 mask={3}
+  omp inner of T0: tid=242 place=0 mask={0}
+  omp inner of T0: tid=248 place=1 mask={1}
+phase 0 (gemm only in T0): running threads
+  tid=242 samples=725 masks: {0}(100%) cpus: 0(100%)
+  tid=247 samples=20 masks: {2}(100%) cpus: 2(100%)
+  tid=250 samples=725 masks: {2}(100%) cpus: 2(100%)
+phase 1 (gemm only in T1): running threads
+  tid=242 samples=24 masks: {0}(100%) cpus: 0(100%)
+  tid=247 samples=1686 masks: {2}(100%) cpus: 2(100%)
+  tid=250 samples=1686 masks: {2}(100%) cpus: 2(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=242 samples=952 masks: {0}(100%) cpus: 0(100%)
+  tid=247 samples=1699 masks: {2}(100%) cpus: 2(100%)
+  tid=250 samples=2635 masks: {2}(100%) cpus: 2(100%)
+===== b_openblas cores
+mode=cores OMP_PLACES=cores OMP_PROC_BIND=spread,close
+GOMP_parallel from /usr/lib/x86_64-linux-gnu/libgomp.so.1
+places=2: [0,1] [2,3]
+main: tid=251 mask={0,1}
+loop T0: tid=251 place=0 partition=[0] mask={0,1}
+loop T1: tid=257 place=1 partition=[1] mask={2,3}
+  omp inner of T0: tid=251 place=0 mask={0,1}
+  omp inner of T0: tid=258 place=0 mask={0,1}
+  omp inner of T1: tid=257 place=1 mask={2,3}
+  omp inner of T1: tid=259 place=1 mask={2,3}
+phase 0 (gemm only in T0): running threads
+  tid=251 samples=1359 masks: {0,1}(100%) cpus: 1(100%)
+  tid=255 samples=1359 masks: {0,1}(100%) cpus: 0(95%) 1(4%)
+  tid=257 samples=49 masks: {2,3}(100%) cpus: 2(22%) 3(77%)
+phase 1 (gemm only in T1): running threads
+  tid=251 samples=19 masks: {0,1}(100%) cpus: 1(100%)
+  tid=255 samples=750 masks: {0,1}(100%) cpus: 0(100%)
+  tid=257 samples=750 masks: {2,3}(100%) cpus: 3(100%)
+phase 2 (gemm in T0 and T1): running threads
+  tid=251 samples=1357 masks: {0,1}(100%) cpus: 1(100%)
+  tid=255 samples=2074 masks: {0,1}(100%) cpus: 0(100%)
+  tid=257 samples=725 masks: {2,3}(100%) cpus: 3(100%)
