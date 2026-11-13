@@ -277,9 +277,11 @@ struct config
 };
 
 
-/* @brief Decides the BLAS case once and describes the eighth case as outer * inner equal gemm calls
+/* @brief Decides the BLAS case once and describes the work as outer * inner gemm calls
  *
  * Cases 1 to 7 need one BLAS call over the whole tensor.
+ * Cases 6 and 7 can split it into chunks calls over the nn = n_1 * ... * n_p / n_q columns (q = pi_1) or rows (q = pi_p).
+ * Chunk i covers [i*nn/chunks, (i+1)*nn/chunks), so the chunks differ by at most one column or row.
  * In case 8 the first fused_modes modes of the layout form the rows of a gemm operand.
  * 1 gives slices, qh-1 with qh = pi^{-1}(q) the largest subtensors, and 0 stands for qh-1.
  * The remaining modes form two contiguous blocks, inner between the fused modes and q and outer after q.
@@ -294,18 +296,34 @@ public:
     plan(unsigned fused_modes, unsigned q, unsigned p,
          size_t const*const na, size_t const*const wa, size_t const*const pia,
          size_t const*const nb, size_t const*const pib,
-         size_t const*const nc, size_t const*const wc)
+         size_t const*const nc, size_t const*const wc, unsigned chunks = 1u)
         : q_(q), p_(p)
         , na_(na,na+p), pia_(pia,pia+p), nb_(nb,nb+2), nc_(nc,nc+p)
         , is_cm_(pib[0] == 1)
     {
+        m_  = nc[q-1];
+        nq_ = na[q-1];
+
+        auto const case67 = is_case<6>(p,q,pia) || is_case<7>(p,q,pia);
+        if(chunks == 0u || (chunks > 1u && !case67))
+            throw std::runtime_error("Error in tlib::ttm: chunks must be at least 1 and may exceed 1 only in cases 6 and 7.");
+
+        if(case67 && chunks > 1u){
+            nn_ = std::accumulate(na, na+p, std::size_t{1}, std::multiplies<>()) / nq_;
+            if(chunks > nn_)
+                throw std::runtime_error("Error in tlib::ttm: more chunks than columns or rows to split.");
+            single_ = false;
+            first_  = is_case<6>(p,q,pia);
+            chunks_ = chunks;
+            outer_  = chunks;
+            return;
+        }
+
         if(!is_case<8>(p,q,pia))
             return;
 
         single_ = false;
         auto const qh = inverse_mode(pia, pia+p, q);
-        m_  = nc[q-1];
-        nq_ = na[q-1];
 
         auto const r = fused_modes == 0u ? qh-1 : fused_modes;
         if(r >= qh)
@@ -338,10 +356,18 @@ public:
         else       mtm_rm(q_, p_, a, na_.data(), pia_.data(), b, nb_.data(), c, nc_.data());
     }
 
-    /* @brief Runs gemm call i of case 8 */
+    /* @brief Runs gemm call i of case 8 or chunk i of cases 6 and 7 */
     template<class value_t>
     void run_call(std::size_t i, const value_t *a, const value_t *b, value_t *c) const
     {
+        if(chunks_ > 1u){
+            auto const j = i*nn_/chunks_, n = (i+1)*nn_/chunks_ - j;
+            if(first_ && is_cm_)  gemm_col    ::run<value_t>(b, a+j*nq_, c+j*m_,   m_, n, nq_,   m_, nq_, m_);   // C(m,n) = B(m,nq) A(nq,n)
+            else if(first_)       gemm_row_tr2::run<value_t>(a+j*nq_, b, c+j*m_,   n, m_, nq_,   nq_, nq_, m_);  // C(n,m) = A(n,nq) B(m,nq)'
+            else if(is_cm_)       gemm_col_tr2::run<value_t>(a+j, b, c+j,          n, m_, nq_,   nn_, m_, nn_);  // C(n,m) = A(n,nq) B(m,nq)'
+            else                  gemm_row    ::run<value_t>(b, a+j, c+j,          m_, n, nq_,   nq_, nn_, nn_); // C(m,n) = B(m,nq) A(nq,n)
+            return;
+        }
         auto const k = i / inner_, j = i % inner_;
         auto const aa = a + k*wao_ + j*wai_;
         auto const cc = c + k*wco_ + j*wci_;
@@ -355,6 +381,8 @@ private:
     bool is_cm_;
     bool single_ = true;
     std::size_t rows_ = 0, m_ = 0, nq_ = 0, ld_ = 0;
+    std::size_t nn_ = 0, chunks_ = 1;   // cases 6 and 7
+    bool first_ = false;                // q = pi_1 (case 6), otherwise q = pi_p (case 7)
     std::size_t outer_ = 1, inner_ = 1;
     std::size_t wao_ = 0, wco_ = 0, wai_ = 0, wci_ = 0;
 };

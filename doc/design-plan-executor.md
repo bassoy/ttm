@@ -1,18 +1,19 @@
 # Design: plan and executor for the parallel TTM
 
-Status: steps 1 and 2 of the order of work are implemented in ttm and ttv (2026-11-13). The public interface still uses the tags.
+Status: steps 1 and 2 of the order of work and the decomposition of cases 6 and 7 are implemented in ttm and ttv (2026-11-13). The public interface still uses the tags.
 
 ## Implemented so far
 
 - `detail::plan(fused_modes, q, p, na, wa, pia, nb, pib, nc, wc)` in `ttm.h` and `detail::plan(fused_modes, kernel, m, p, na, wa, pia, nb, nc, wc, pic)` in `tensor_times_vector.h`.
   `fused_modes` is r̂, the number of leading modes in the rows of the operand: 1 gives slices, 0 stands for the largest subtensor q̂−1, values outside 1 ... q̂−1 throw.
+- A last plan argument `chunks` splits the one call of cases 6 and 7 into that many calls over the nn rows or columns. Chunk i covers [i·nn/chunks, (i+1)·nn/chunks). Zero chunks, more chunks than nn, or more than one chunk in another case throw.
 - `detail::execute(plan, config, a, b, c)` is a function instead of an `executor` class. `config` holds `loop_threads`, `blas_threads`, `schedule` and `collapse`. A split whose product exceeds the cores throws.
 - ttv has a second plan argument `kernel`: BLAS or the simple loops of `matrix_times_vector.h`.
 - The tag interface is one template that maps the tags to a number of fused modes and a configuration (`fused_modes_of`, `config_of`). `batched_gemm` and `combined` keep their own overloads.
 - `ttm.h` shrank from 1471 to about 650 lines, `tensor_times_vector.h` from 1665 to about 710.
-- Tests `EveryNumberOfFusedModes` run every valid r̂ with seven configurations over all layouts and modes.
+- Tests `EveryNumberOfFusedModes` run every valid r̂ with seven configurations over all layouts and modes. Tests `ChunksOfCases6And7` split cases 6 and 7 into 1, 2, 3 and nn chunks with four configurations.
 
-Still open: `create_plan` and `execute` as public interface, the decomposition of cases 6 and 7, the profiler on runtime configuration.
+Still open: `create_plan` and `execute` as public interface, the profiler on runtime configuration.
 
 ## Why
 
