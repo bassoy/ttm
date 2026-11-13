@@ -280,8 +280,8 @@ struct config
 /* @brief Decides the BLAS case once and describes the eighth case as outer * inner equal gemm calls
  *
  * Cases 1 to 7 need one BLAS call over the whole tensor.
- * In case 8 the first fusion_level modes of the layout form the rows of a gemm operand.
- * Level 1 gives slices, level qh-1 with qh = pi^{-1}(q) gives the largest subtensors, level 0 stands for qh-1.
+ * In case 8 the first fused_modes modes of the layout form the rows of a gemm operand.
+ * 1 gives slices, qh-1 with qh = pi^{-1}(q) the largest subtensors, and 0 stands for qh-1.
  * The remaining modes form two contiguous blocks, inner between the fused modes and q and outer after q.
  * Call i therefore starts at a + (i / inner) * outer stride + (i % inner) * inner stride.
 */
@@ -291,7 +291,7 @@ public:
     static constexpr unsigned slices = 1u, subtensors = 0u;
 
     template<class size_t>
-    plan(unsigned fusion_level, unsigned q, unsigned p,
+    plan(unsigned fused_modes, unsigned q, unsigned p,
          size_t const*const na, size_t const*const wa, size_t const*const pia,
          size_t const*const nb, size_t const*const pib,
          size_t const*const nc, size_t const*const wc)
@@ -307,9 +307,9 @@ public:
         m_  = nc[q-1];
         nq_ = na[q-1];
 
-        auto const r = fusion_level == 0u ? qh-1 : fusion_level;
+        auto const r = fused_modes == 0u ? qh-1 : fused_modes;
         if(r >= qh)
-            throw std::runtime_error("Error in tlib::ttm: the fusion level must lie between 1 and pi^{-1}(q)-1.");
+            throw std::runtime_error("Error in tlib::ttm: the number of fused modes must lie between 1 and pi^{-1}(q)-1.");
 
         rows_  = product(na, pia, 1, r+1);
         ld_    = wa[q-1];
@@ -420,9 +420,9 @@ inline void execute(plan const& pl, config const& cf, const value_t *a, const va
 }
 
 
-/* @brief Maps the tags of the old interface to a fusion level and a configuration */
+/* @brief Maps the tags of the old interface to a number of fused modes and a configuration */
 template<class slicing_t>
-constexpr unsigned fusion_level_of(slicing_t)
+constexpr unsigned fused_modes_of(slicing_t)
 {
     return std::is_same_v<slicing_t, slicing_policy::subtensor_t> ? plan::subtensors : plan::slices;
 }
@@ -468,7 +468,7 @@ inline void ttm(
     const value_t *b, size_t const*const nb, size_t const*const pib,
           value_t *c, size_t const*const nc, size_t const*const wc )
 {
-    auto const pl = plan(fusion_level_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
+    auto const pl = plan(fused_modes_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
     execute(pl, config_of(pp, fp, pl), a, b, c);
 }
 
@@ -481,7 +481,7 @@ inline void ttm(
     const value_t *b, size_t const*const nb, size_t const*const pib,
           value_t *c, size_t const*const nc, size_t const*const wc )
 {
-    auto const pl = plan(fusion_level_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
+    auto const pl = plan(fused_modes_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
     execute(pl, config_of(pp, fp, pl, loop_threads), a, b, c);
 }
 
