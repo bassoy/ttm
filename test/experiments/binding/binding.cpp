@@ -1,11 +1,14 @@
 // Experiment: do the BLAS threads of a loop thread stay in the block of their loop thread?
-// 2 loop threads x 2 BLAS threads with the helpers of ttm.h (nested_parallelism, inner_blas_threads, gemm_col).
+// L loop threads x B BLAS threads with the helpers of ttm.h (nested_parallelism, inner_blas_threads, gemm_col).
 //
-// Usage: binding none|threads|cores [n] [reps]
-//   none           no places, as in the old measurements
-//   threads|cores  the program sets OMP_PLACES=<mode> and OMP_PROC_BIND=spread,close and restarts itself (option A)
+// Usage: binding none|threads|cores [L] [B] [n] [reps], by default 2 x 2 with n = 1200 and 15 gemm per phase
+//   none           no places and no binding, as in the old measurements
+//   threads|cores  OMP_PLACES=<mode> and OMP_PROC_BIND=spread,close
+// The program sets these variables itself and restarts if they differ (option A).
+// On 4 logical CPUs, cores gives each loop thread one core, so close is tested within one place only.
+// Only threads tests close across several places of a block.
 //
-// Phases: 0 only T0 calls gemm, 1 only T1 calls gemm, 2 both call gemm.
+// Phases: in phase p < L only loop thread Tp calls gemm, in phase L all loop threads call gemm.
 // A sampler thread records every running thread with its affinity mask and CPU per phase.
 #include <tlib/detail/ttm.h>
 #include <atomic>
@@ -16,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sched.h>
 #include <sstream>
 #include <string>
@@ -37,22 +41,26 @@ class cpu_set
 public:
     cpu_set() { CPU_ZERO(&set_); }
 
-    // Returns the CPUs on which thread t may run, or an empty set if the thread has ended.
-    static cpu_set of_thread(long t)
+    // Returns the CPUs on which thread t may run, or nothing if the thread has ended.
+    static std::optional<cpu_set> of_thread(long t)
     {
         auto s = cpu_set{};
-        sched_getaffinity(pid_t(t), sizeof s.set_, &s.set_);
+        if(sched_getaffinity(pid_t(t), sizeof s.set_, &s.set_) != 0) return std::nullopt;
         return s;
     }
 
-    // Parses a list such as 0,1,2,3.
-    static cpu_set from_list(std::string const& list)
+    // Returns the CPUs of all OpenMP places, an empty set without places.
+    static cpu_set of_places()
     {
         auto s = cpu_set{};
-        auto in = std::istringstream(list);
-        for(auto c = std::string{}; std::getline(in, c, ',');) CPU_SET(std::stoi(c), &s.set_);
+        for(int p = 0; p < omp_get_num_places(); ++p){
+            int ids[CPU_SETSIZE]; omp_get_place_proc_ids(p, ids);
+            for(int i = 0; i < omp_get_place_num_procs(p); ++i) CPU_SET(ids[i], &s.set_);
+        }
         return s;
     }
+
+    bool empty() const { return CPU_COUNT(&set_) == 0; }
 
     // Binds the calling thread to these CPUs.
     void bind_this_thread() const { sched_setaffinity(0, sizeof set_, &set_); }
@@ -73,12 +81,19 @@ private:
     cpu_set_t set_;
 };
 
-// Returns the CPUs of the process before the binding.
-// OpenMP binds the main thread already before main, so the first start passes the CPUs in PROBE_CPUS.
+// Prints the mask of thread t, or ? if the thread has ended.
+static std::string mask_of(long t)
+{
+    auto const s = cpu_set::of_thread(t);
+    return s ? s->str() : "?";
+}
+
+// Returns the CPUs of the process.
+// OpenMP binds the main thread to one place, libgomp even before main, so the CPUs come from all places as in ttm.h.
 static cpu_set process_cpus()
 {
-    auto const env = std::getenv("PROBE_CPUS");
-    return env ? cpu_set::from_list(env) : cpu_set::of_thread(tid());
+    auto const places = cpu_set::of_places();
+    return !places.empty() ? places : cpu_set::of_thread(tid()).value_or(cpu_set{});
 }
 
 // Lets the loop threads run the phases one after another.
@@ -101,13 +116,21 @@ private:
 
 // ---------- option A: set places and binding, then restart so that OpenMP reads them at startup
 
-// Sets the places and the binding and starts the same program again.
-// OpenMP reads OMP_PLACES and OMP_PROC_BIND only at startup, and no function can set them later.
-static void restart_with_places(std::string const& mode, char** argv)
+// Makes OMP_PLACES and OMP_PROC_BIND match the mode and starts the same program again if they did not.
+// OpenMP reads both only at startup, and no function can set them later. The mode overrides values of the caller.
+static void restart_for_mode(std::string const& mode, char** argv)
 {
-    setenv("PROBE_CPUS", process_cpus().list().c_str(), 1);
-    setenv("OMP_PLACES", mode.c_str(), 1);
-    setenv("OMP_PROC_BIND", "spread,close", 1);
+    auto const places = mode == "none" ? nullptr : mode.c_str();
+    auto const bind   = mode == "none" ? nullptr : "spread,close";
+    auto const equals = [](const char* name, const char* value){
+        auto const v = std::getenv(name);
+        return value ? v && std::string(v) == value : !v;
+    };
+    if(equals("OMP_PLACES", places) && equals("OMP_PROC_BIND", bind)) return;
+    auto const assign = [](const char* name, const char* value){ if(value) setenv(name, value, 1); else unsetenv(name); };
+    assign("OMP_PLACES", places);
+    assign("OMP_PROC_BIND", bind);
+    process_cpus().bind_this_thread();   // the new program inherits this mask, which OpenMP may have bound to one place
     execv("/proc/self/exe", argv);
     std::perror("execv");
     std::exit(1);
@@ -131,7 +154,7 @@ static void print_runtime(std::string const& mode)
         for(int i = 0; i < omp_get_place_num_procs(p); ++i) std::printf(i ? ",%d" : "%d", ids[i]);
         std::printf("]");
     }
-    std::printf("\nmain: tid=%ld mask=%s\n", tid(), cpu_set::of_thread(tid()).str().c_str());
+    std::printf("\nmain: tid=%ld mask=%s\n", tid(), mask_of(tid()).c_str());
 }
 
 // ---------- sampler: running threads with mask and CPU per phase
@@ -145,17 +168,25 @@ public:
 
     sampler() : thread_([this]{ loop(); }) {}
 
+    // Names a thread in the output, for example the loop threads T0 and T1.
+    void name(long t, std::string label)
+    {
+        auto const lock = std::lock_guard{names_lock_};
+        names_[t] = std::move(label);
+    }
+
     // Stops the sampler and prints each thread per phase, the masks and CPUs in percent of its samples.
-    void print()
+    void print(int loops)
     {
         stop_ = true;
         thread_.join();
-        const char* names[] = {"gemm only in T0", "gemm only in T1", "gemm in T0 and T1"};
         for(auto const& [p, threads] : record_){
-            std::printf("phase %d (%s): running threads\n", p, names[p]);
+            auto const what = p < loops ? "gemm only in T" + std::to_string(p) : std::string("gemm in all loop threads");
+            std::printf("phase %d (%s): running threads\n", p, what.c_str());
             for(auto const& [t, s] : threads){
                 if(s.samples < 5) continue;   // threads that only woke up briefly
-                std::printf("  tid=%ld samples=%d masks:", t, s.samples);
+                auto const label = names_.count(t) ? names_.at(t) : "";
+                std::printf("  tid=%ld %-2s samples=%d masks:", t, label.c_str(), s.samples);
                 for(auto const& [m, k] : s.masks) std::printf(" %s(%d%%)", m.c_str(), 100*k/s.samples);
                 std::printf(" cpus:");
                 for(auto const& [c, k] : s.cpus) std::printf(" %d(%d%%)", c, 100*k/s.samples);
@@ -194,9 +225,12 @@ private:
             if(name_end == std::string::npos || line[name_end+2] != 'R') continue;
             auto fields = std::istringstream(line.substr(name_end+2));
             auto cpu = std::string{};
-            for(int field = 3; field <= 39 && fields >> cpu; ++field) {}   // field 39: CPU of the last run
+            int field = 3;
+            while(field <= 39 && fields >> cpu) ++field;            // field 39: CPU of the last run
+            auto const mask = cpu_set::of_thread(t);
+            if(field <= 39 || !mask) continue;                       // the thread ended while we read it
             auto& s = record_[p][t];
-            ++s.masks[cpu_set::of_thread(t).str()];
+            ++s.masks[mask->str()];
             ++s.cpus[std::stoi(cpu)];
             ++s.samples;
         }
@@ -204,6 +238,8 @@ private:
     }
 
     std::map<int, std::map<long, seen>> record_;   // phase -> tid -> seen
+    std::map<long, std::string> names_;
+    std::mutex names_lock_;
     std::atomic<bool> stop_{false};
     std::thread thread_;
 };
@@ -213,10 +249,10 @@ private:
 // Holds A, B and one C per loop thread.
 struct workload
 {
-    int n, reps;
+    int n, reps, loops;
     std::vector<double> A = std::vector<double>(std::size_t(n)*n, 1.0);
     std::vector<double> B = std::vector<double>(std::size_t(n)*n, 1.0);
-    std::vector<double> C = std::vector<double>(std::size_t(2)*n*n, 0.0);
+    std::vector<double> C = std::vector<double>(std::size_t(loops)*n*n, 0.0);
 
     // Calls gemm reps times, gemm runs with the BLAS threads of the calling thread.
     void run(int loop_thread)
@@ -226,48 +262,51 @@ struct workload
     }
 };
 
-// Starts 2 loop threads, prints their places and lets them call gemm in three phases.
+// Starts L loop threads, prints their places and lets them call gemm alone and then together.
 int main(int argc, char** argv)
 {
     auto const mode = std::string(argc > 1 ? argv[1] : "none");
-    if(mode != "none" && !std::getenv("OMP_PLACES"))
-        restart_with_places(mode, argv);
+    restart_for_mode(mode, argv);
 
     print_runtime(mode);
+    auto const loops = argc > 2 ? std::atoi(argv[2]) : 2;
+    auto const blas  = argc > 3 ? std::atoi(argv[3]) : 2;
     // n makes one gemm long enough for the sampler to see its BLAS threads running.
     // reps makes each phase last about one second, so each thread collects many samples.
-    auto const n    = argc > 2 ? std::atoi(argv[2]) : 1200;
-    auto const reps = argc > 3 ? std::atoi(argv[3]) : 15;
-    auto work = workload{n, reps};
+    auto const n    = argc > 4 ? std::atoi(argv[4]) : 1200;
+    auto const reps = argc > 5 ? std::atoi(argv[5]) : 15;
+    std::printf("split: %d loop threads x %d BLAS threads\n", loops, blas);
+    auto work = workload{n, reps, loops};
     auto record = sampler{};
     auto print_lock = std::mutex{};
     auto gate = phase_gate{};
 
     // Enables nested regions for the BLAS threads and disables MKL dynamic until the end of main.
     auto const nested = nested_parallelism{};
-    #pragma omp parallel num_threads(2)
+    #pragma omp parallel num_threads(loops)
     {
         auto const me = omp_get_thread_num();
+        record.name(tid(), "T" + std::to_string(me));
         {
             int part[CPU_SETSIZE]; omp_get_partition_place_nums(part);
             auto const lock = std::lock_guard{print_lock};
             std::printf("loop T%d: tid=%ld place=%d partition=[", me, tid(), omp_get_place_num());
             for(int i = 0; i < omp_get_partition_num_places(); ++i) std::printf(i ? ",%d" : "%d", part[i]);
-            std::printf("] mask=%s\n", cpu_set::of_thread(tid()).str().c_str());
+            std::printf("] mask=%s\n", mask_of(tid()).c_str());
         }
 
         // control: an inner OpenMP region without BLAS
-        #pragma omp parallel num_threads(2)
+        #pragma omp parallel num_threads(blas)
         {
             auto const lock = std::lock_guard{print_lock};
-            std::printf("  omp inner of T%d: tid=%ld place=%d mask=%s\n", me, tid(), omp_get_place_num(), cpu_set::of_thread(tid()).str().c_str());
+            std::printf("  omp inner of T%d: tid=%ld place=%d mask=%s\n", me, tid(), omp_get_place_num(), mask_of(tid()).c_str());
         }
 
-        // Gives each loop thread 2 BLAS threads.
-        auto const inner = inner_blas_threads{2};
+        // Gives each loop thread its BLAS threads.
+        auto const inner = inner_blas_threads{unsigned(blas)};
 
-        // phases 0 and 1: loop thread p calls gemm, the other one sleeps and does not spin
-        for(int p = 0; p < 2; ++p){
+        // phases 0 to L-1: loop thread p calls gemm, the others sleep and do not spin
+        for(int p = 0; p < loops; ++p){
             gate.wait_for(p);
             if(me != p) continue;
             gate.settle();
@@ -277,16 +316,18 @@ int main(int argc, char** argv)
             gate.next();
         }
 
-        // phase 2: both loop threads call gemm
-        // One thread waits in settle, the barrier at the end of single lets both threads start together.
-        gate.wait_for(2);
-        #pragma omp single
-        {
-            gate.settle();
-            record.phase = 2;
+        // phase L: all loop threads call gemm, with one loop thread phase 0 shows this already
+        // One thread waits in settle, the barrier at the end of single lets all threads start together.
+        gate.wait_for(loops);
+        if(loops > 1){
+            #pragma omp single
+            {
+                gate.settle();
+                record.phase = loops;
+            }
+            work.run(me);
         }
-        work.run(me);
     }
     record.phase = -1;
-    record.print();
+    record.print(loops);
 }
