@@ -260,9 +260,6 @@ inline auto product(size_t const*const n, size_t const*const pi, unsigned start,
 
 
 
-/* @brief Runs the eighth BLAS case as a loop over equal gemm calls on slices or subtensors */
-enum class slicing { slice, subtensor };
-
 /* @brief How the loop over the gemm calls runs */
 enum class schedule { sequential, loop, taskloop, task };
 
@@ -283,15 +280,18 @@ struct config
 /* @brief Decides the BLAS case once and describes the eighth case as outer * inner equal gemm calls
  *
  * Cases 1 to 7 need one BLAS call over the whole tensor.
- * In case 8 the modes before q form the rows of a gemm operand: the first mode for slices, all modes before q for subtensors.
- * The remaining modes form two contiguous blocks, inner between the first mode and q and outer after q.
+ * In case 8 the first fusion_level modes of the layout form the rows of a gemm operand.
+ * Level 1 gives slices, level qh-1 with qh = pi^{-1}(q) gives the largest subtensors, level 0 stands for qh-1.
+ * The remaining modes form two contiguous blocks, inner between the fused modes and q and outer after q.
  * Call i therefore starts at a + (i / inner) * outer stride + (i % inner) * inner stride.
 */
 class plan
 {
 public:
+    static constexpr unsigned slices = 1u, subtensors = 0u;
+
     template<class size_t>
-    plan(slicing s, unsigned q, unsigned p,
+    plan(unsigned fusion_level, unsigned q, unsigned p,
          size_t const*const na, size_t const*const wa, size_t const*const pia,
          size_t const*const nb, size_t const*const pib,
          size_t const*const nc, size_t const*const wc)
@@ -307,22 +307,23 @@ public:
         m_  = nc[q-1];
         nq_ = na[q-1];
 
+        auto const r = fusion_level == 0u ? qh-1 : fusion_level;
+        if(r >= qh)
+            throw std::runtime_error("Error in tlib::ttm: the fusion level must lie between 1 and pi^{-1}(q)-1.");
+
+        rows_  = product(na, pia, 1, r+1);
+        ld_    = wa[q-1];
+
+        inner_ = product(na, pia, r+1, qh);
+        wai_   = wa[pia[r]-1];
+        wci_   = wc[pia[r]-1];
+
         outer_ = product(na, pia, qh+1, p+1);
         wao_   = wa[pia[qh]-1];
         wco_   = wc[pia[qh]-1];
-
-        if(s == slicing::slice){
-            rows_  = na[pia[0]-1];
-            ld_    = wa[q-1];
-            inner_ = product(na, pia, 2, qh);
-            wai_   = na[pia[0]-1];
-            wci_   = nc[pia[0]-1];
-        }
-        else{
-            rows_  = product(na, pia, 1, qh);
-            ld_    = rows_;
-        }
     }
+
+    std::size_t rows()   const { return rows_; }
 
     bool        single() const { return single_; }
     std::size_t outer()  const { return outer_; }
@@ -419,11 +420,11 @@ inline void execute(plan const& pl, config const& cf, const value_t *a, const va
 }
 
 
-/* @brief Maps the tags of the old interface to a slicing and a configuration */
+/* @brief Maps the tags of the old interface to a fusion level and a configuration */
 template<class slicing_t>
-constexpr slicing slicing_of(slicing_t)
+constexpr unsigned fusion_level_of(slicing_t)
 {
-    return std::is_same_v<slicing_t, slicing_policy::subtensor_t> ? slicing::subtensor : slicing::slice;
+    return std::is_same_v<slicing_t, slicing_policy::subtensor_t> ? plan::subtensors : plan::slices;
 }
 
 template<class parallel_t, class fusion_t>
@@ -467,7 +468,7 @@ inline void ttm(
     const value_t *b, size_t const*const nb, size_t const*const pib,
           value_t *c, size_t const*const nc, size_t const*const wc )
 {
-    auto const pl = plan(slicing_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
+    auto const pl = plan(fusion_level_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
     execute(pl, config_of(pp, fp, pl), a, b, c);
 }
 
@@ -480,7 +481,7 @@ inline void ttm(
     const value_t *b, size_t const*const nb, size_t const*const pib,
           value_t *c, size_t const*const nc, size_t const*const wc )
 {
-    auto const pl = plan(slicing_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
+    auto const pl = plan(fusion_level_of(sp), q, p, na, wa, pia, nb, pib, nc, wc);
     execute(pl, config_of(pp, fp, pl, loop_threads), a, b, c);
 }
 

@@ -276,6 +276,90 @@ inline void check_tensor_times_matrix(const size_type init, const size_type step
 }
 
 
+// runs every valid fusion level with every configuration through plan and execute and checks C against the reference
+template<class value_type, class size_type, unsigned rank>
+inline void check_fusion_levels(const size_type init, const size_type steps)
+{
+    auto const shapes  = tlib::gtest::generate_shapes      <size_type,rank> (std::vector<size_type>(rank,init),std::vector<size_type>(rank,steps));
+    auto const layouts = tlib::gtest::generate_permutations<size_type,rank> ();
+    auto const cores   = detail::cores;
+
+    auto configs = std::vector<detail::config>{
+        {1u, 1u, detail::schedule::sequential},
+        {1u, cores, detail::schedule::sequential},
+        {cores, 1u, detail::schedule::loop},
+        {cores, 1u, detail::schedule::loop, false},
+        {cores, 1u, detail::schedule::taskloop},
+        {cores, 1u, detail::schedule::task}};
+    if(cores >= 2u)
+        configs.push_back({cores/2u, 2u, detail::schedule::loop});
+
+    for(auto const& na : shapes){
+        auto a = std::vector<value_type>(std::accumulate(na.begin(),na.end(), 1ul, std::multiplies<size_type>()));
+        for(auto const& pia : layouts){
+            auto const wa = detail::generate_strides(na,pia);
+            for(auto q = 1ul; q <= rank; ++q){
+                ttm_init(q,a,na,wa,pia);
+                auto const nb = std::vector{na[q-1]*2,na[q-1]};
+                auto const b  = std::vector(nb[0]*nb[1],value_type{1});
+                auto nc = na;
+                nc[q-1] = nb[0];
+                auto const wc = detail::generate_strides(nc,pia);
+                auto const qh = detail::inverse_mode(pia.begin(), pia.end(), q);
+                auto const levels = detail::is_case<8>(rank,q,pia.data()) ? qh-1 : 1u;
+
+                for(auto const& pib : {std::vector{1ul,2ul}, std::vector{2ul,1ul}})
+                for(auto level = 1u; level <= levels; ++level)
+                for(auto const& cf : configs){
+                    auto c = std::vector<value_type>(std::accumulate(nc.begin(),nc.end(), 1ul, std::multiplies<size_type>()));
+                    auto const pl = detail::plan(level, unsigned(q), rank, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+                    detail::execute(pl, cf, a.data(), b.data(), c.data());
+                    EXPECT_TRUE(ttm_check(rank,q,qh, 0u,0u, a, na, wa, pia, c, nc, wc, pia))
+                        << "q=" << q << " level=" << level << " loop=" << cf.loop_threads << " blas=" << cf.blas_threads;
+                }
+            }
+        }
+    }
+}
+
+TEST(TensorTimesMatrix, EveryFusionLevel)
+{
+    check_fusion_levels<double,std::size_t,3u>(2u,3);
+    check_fusion_levels<double,std::size_t,4u>(2u,2);
+    check_fusion_levels<double,std::size_t,5u>(2u,1);
+}
+
+TEST(TensorTimesMatrix, FusionLevelGivesCallsAndRows)
+{
+    // na = (4,3,5,2), q = 3, first-order layout: qh = 3, so levels 1 and 2 are valid
+    auto const na  = std::vector<std::size_t>{4,3,5,2}, pia = std::vector<std::size_t>{1,2,3,4};
+    auto const nb  = std::vector<std::size_t>{6,5}, pib = std::vector<std::size_t>{1,2};
+    auto const nc  = std::vector<std::size_t>{4,3,6,2};
+    auto const wa  = detail::generate_strides(na,pia), wc = detail::generate_strides(nc,pia);
+    auto const slices    = detail::plan(1u, 3u, 4u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+    auto const subtensor = detail::plan(2u, 3u, 4u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+    auto const largest   = detail::plan(0u, 3u, 4u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+    EXPECT_EQ(slices.calls(), 6u);
+    EXPECT_EQ(slices.rows(), 4u);
+    EXPECT_EQ(subtensor.calls(), 2u);
+    EXPECT_EQ(subtensor.rows(), 12u);
+    EXPECT_EQ(largest.calls(), subtensor.calls());
+    EXPECT_THROW(detail::plan(3u, 3u, 4u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data()), std::runtime_error);
+}
+
+TEST(TensorTimesMatrix, SplitBeyondCoresThrows)
+{
+    auto const na  = std::vector<std::size_t>{4,3,5,2}, pia = std::vector<std::size_t>{1,2,3,4};
+    auto const nb  = std::vector<std::size_t>{6,5}, pib = std::vector<std::size_t>{1,2};
+    auto const nc  = std::vector<std::size_t>{4,3,6,2};
+    auto const wa  = detail::generate_strides(na,pia), wc = detail::generate_strides(nc,pia);
+    auto const a = std::vector<double>(120), b = std::vector<double>(30);
+    auto c = std::vector<double>(144);
+    auto const pl = detail::plan(1u, 3u, 4u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+    EXPECT_THROW(detail::execute(pl, {detail::cores, 2u, detail::schedule::loop}, a.data(), b.data(), c.data()), std::runtime_error);
+}
+
+
 TEST(TensorTimesMatrix, SequentialSliceNoFusion)
 {
     using vt = double;
