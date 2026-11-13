@@ -1,6 +1,18 @@
 # Design: plan and executor for the parallel TTM
 
-Status: draft of 2026-11-13, not implemented yet.
+Status: steps 1 and 2 of the order of work are implemented in ttm and ttv (2026-11-13). The public interface still uses the tags.
+
+## Implemented so far
+
+- `detail::plan(fusion_level, q, p, na, wa, pia, nb, pib, nc, wc)` in `ttm.h` and `detail::plan(fusion_level, kernel, m, p, na, wa, pia, nb, nc, wc, pic)` in `tensor_times_vector.h`.
+  `fusion_level` is r̂: 1 gives slices, 0 stands for the largest subtensor q̂−1, values outside 1 ... q̂−1 throw.
+- `detail::execute(plan, config, a, b, c)` is a function instead of an `executor` class. `config` holds `loop_threads`, `blas_threads`, `schedule` and `collapse`. A split whose product exceeds the cores throws.
+- ttv has a second plan argument `kernel`: BLAS or the simple loops of `matrix_times_vector.h`.
+- The tag interface is one template that maps the tags to a fusion level and a configuration (`fusion_level_of`, `config_of`). `batched_gemm` and `combined` keep their own overloads.
+- `ttm.h` shrank from 1471 to about 650 lines, `tensor_times_vector.h` from 1665 to about 710.
+- Tests `EveryFusionLevel` run every valid r̂ with seven configurations over all layouts and modes.
+
+Still open: `create_plan` and `execute` as public interface, the decomposition of cases 6 and 7, the profiler on runtime configuration.
 
 ## Why
 
