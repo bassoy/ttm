@@ -113,7 +113,7 @@ inline void set_blas_threads(size_t num)
 #endif
 }
 
-static inline unsigned get_blas_threads()
+static inline int get_blas_threads()
 {
 #ifdef USE_OPENBLAS
     return openblas_get_num_threads();
@@ -162,16 +162,10 @@ inline unsigned get_omp_threads()
 #endif
 }
 
-inline void set_omp_nested()
-{
-#if defined _OPENMP 
-#if defined USE_OPENBLAS || defined USE_BLIS
-  omp_set_nested(true);
-#endif
-#endif
-}
-
-/* @brief Sets the BLAS threads of a loop thread, MKL restores the previous thread-local value at destruction */
+/* @brief Sets the BLAS threads of a loop thread, MKL and BLIS restore the previous thread-local value at destruction
+ *
+ * OpenBLAS keeps one global value, which every variant sets again before its first call.
+*/
 class inner_blas_threads
 {
 public:
@@ -179,6 +173,9 @@ public:
     {
 #ifdef USE_MKL
         previous_ = mkl_set_num_threads_local(int(num));
+#elif defined USE_BLIS
+        previous_ = get_blas_threads();
+        set_blas_threads(num);
 #else
         set_blas_threads(num);
 #endif
@@ -188,6 +185,9 @@ public:
     {
 #ifdef USE_MKL
         mkl_set_num_threads_local(previous_);
+#elif defined USE_BLIS
+        if(previous_ > 0)
+            set_blas_threads(previous_);
 #endif
     }
 
@@ -531,7 +531,7 @@ inline void ttm(parallel_policy::parallel_blas_t, slicing_policy::slice_t, fusio
                       value_t *c, size_t const*const nc, size_t const*const wc )
 {
     set_blas_threads_max();
-    assert(get_blas_threads() > 1u || get_blas_threads() <= cores);
+    assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
 
     auto is_cm = pib[0] == 1;
 
@@ -567,11 +567,11 @@ inline void ttm(parallel_policy::parallel_taskloop_t, slicing_policy::slice_t, f
                 const value_t *b, size_t const*const nb,                        size_t const*const pib,
                       value_t *c, size_t const*const nc, size_t const*const wc )
 {
-    set_omp_nested();
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
     if(!is_case<8>(p,q,pia)){
         set_blas_threads_max();
-        assert(get_blas_threads() > 1u || get_blas_threads() <= cores);    
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));    
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -593,7 +593,7 @@ inline void ttm(parallel_policy::parallel_taskloop_t, slicing_policy::slice_t, f
 #pragma omp parallel num_threads(cores) 
         {
             set_blas_threads_min();
-            assert(get_blas_threads() == 1u);        
+            assert(get_blas_threads() == 1);        
 #pragma omp single
             {
                   if(is_cm) taskloops_over_gemm_with_slices(gemm_col, p, qh,  a,na,wa,pia,   b,  c,nc,wc);
@@ -612,11 +612,11 @@ inline void ttm(parallel_policy::parallel_task_t, slicing_policy::slice_t, fusio
                       value_t *c, size_t const*const nc, size_t const*const wc )
 {
 
-    set_omp_nested();
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
     if(!is_case<8>(p,q,pia)){
         set_blas_threads_max();
-        assert(get_blas_threads() > 1u || get_blas_threads() <= cores);    
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));    
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -637,7 +637,7 @@ inline void ttm(parallel_policy::parallel_task_t, slicing_policy::slice_t, fusio
 #pragma omp parallel num_threads(cores) 
         {
             set_blas_threads_min();
-            assert(get_blas_threads() == 1u);        
+            assert(get_blas_threads() == 1);        
 #pragma omp single
             {
                   if(is_cm) tasks_over_gemm_with_slices(gemm_col, p, qh,  a,na,wa,pia,   b,  c,nc,wc);
@@ -657,7 +657,7 @@ inline void ttm(
             value_t *c, size_t const*const nc, size_t const*const wc)
 {
     set_blas_threads_max();
-    assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+    assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
         
     const auto is_cm = pib[0] == 1;
 
@@ -725,12 +725,12 @@ inline void ttm(
               value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
-    set_omp_nested(); 
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
 
     if(!is_case<8>(p,q,pia)){  
         set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -787,12 +787,12 @@ inline void ttm(
               value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
-    set_omp_nested();
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
 
     if(!is_case<8>(p,q,pia)){    
         set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
 
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
@@ -985,7 +985,7 @@ inline void ttm(
             )
 {
     set_blas_threads_max();
-    assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+    assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
     
 
     auto is_cm = pib[0] == 1;
@@ -1025,11 +1025,11 @@ inline void ttm(
             )
 {
   
-    set_omp_nested();
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
     if(!is_case<8>(p,q,pia)){
         set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);    
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));    
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -1070,11 +1070,11 @@ inline void ttm(
             )
 {
   
-    set_omp_nested();
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
     if(!is_case<8>(p,q,pia)){
         set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);    
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));    
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -1118,7 +1118,7 @@ inline void ttm(
 
     if(!is_case<8>(p,q,pia)){
         set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -1169,12 +1169,12 @@ inline void ttm(
               value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
-    set_omp_nested();
+    auto const nested = nested_parallelism{};
     auto is_cm = pib[0] == 1;
 
     if(!is_case<8>(p,q,pia)){
         set_blas_threads_max();
-        assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+        assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
         if(is_cm)
             mtm_cm(q, p,  a, na, pia, b, nb, c, nc );
         else
@@ -1315,7 +1315,7 @@ inline void ttm(
     auto is_cm = pib[0] == 1;
 
     set_blas_threads_max();
-    assert(get_blas_threads() > 1 || get_blas_threads() <= cores);
+    assert(get_blas_threads() > 1 || get_blas_threads() <= int(cores));
     
     if(!is_case<8>(p,q,pia)){
         if(is_cm)
