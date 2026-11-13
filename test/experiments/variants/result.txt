@@ -1,0 +1,72 @@
+===== v_aocl no binding
+cores=2, case 8 with na=(400,400,16,16), q=2, m=400
+  sequential slice                   peak=1 mean=1.00
+  par-blas slice                     peak=2 mean=1.95
+  par-blas subtensor                 peak=2 mean=1.93
+  par-loop slice outer               peak=2 mean=1.97
+  par-loop slice all                 peak=2 mean=1.98
+  par-loop subtensor all             peak=2 mean=1.97
+  taskloop slice                     peak=2 mean=1.97
+  task slice                         peak=2 mean=2.00
+  par-loop-blas slice all            peak=2 mean=1.97
+  par-loop-blas subtensor all        peak=2 mean=1.97
+===== v_aocl OMP_PLACES=cores OMP_PROC_BIND=spread,close
+cores=2, case 8 with na=(400,400,16,16), q=2, m=400
+  sequential slice                   peak=1 mean=1.00
+  par-blas slice                     peak=2 mean=1.93
+  par-blas subtensor                 peak=2 mean=1.96
+  par-loop slice outer               peak=2 mean=1.96
+  par-loop slice all                 peak=2 mean=1.94
+  par-loop subtensor all             peak=2 mean=1.94
+  taskloop slice                     peak=2 mean=1.96
+  task slice                         peak=2 mean=2.00
+  par-loop-blas slice all            peak=2 mean=1.94
+  par-loop-blas subtensor all        peak=2 mean=1.94
+===== v_mkl no binding
+cores=2, case 8 with na=(400,400,16,16), q=2, m=400
+  sequential slice                   peak=1 mean=1.00
+  par-blas slice                     peak=2 mean=1.88
+  par-blas subtensor                 peak=2 mean=1.87
+  par-loop slice outer               peak=2 mean=2.00
+  par-loop slice all                 peak=2 mean=1.97
+  par-loop subtensor all             peak=2 mean=1.98
+  taskloop slice                     peak=2 mean=2.00
+  task slice                         peak=2 mean=2.00
+  par-loop-blas slice all            peak=2 mean=1.99
+  par-loop-blas subtensor all        peak=2 mean=1.99
+===== v_mkl OMP_PLACES=cores OMP_PROC_BIND=spread,close
+cores=2, case 8 with na=(400,400,16,16), q=2, m=400
+  sequential slice                   peak=1 mean=1.00
+  par-blas slice                     peak=2 mean=1.86
+  par-blas subtensor                 peak=2 mean=1.87
+  par-loop slice outer               peak=2 mean=1.99
+  par-loop slice all                 peak=2 mean=1.99
+  par-loop subtensor all             peak=2 mean=1.98
+  taskloop slice                     peak=2 mean=2.00
+  task slice                         peak=2 mean=2.00
+  par-loop-blas slice all            peak=2 mean=1.97
+  par-loop-blas subtensor all        peak=2 mean=1.96
+===== v_openblas no binding
+cores=2, case 8 with na=(400,400,16,16), q=2, m=400
+  sequential slice                   peak=1 mean=1.00
+  par-blas slice                     peak=2 mean=2.00
+  par-blas subtensor                 peak=2 mean=2.00
+  par-loop slice outer               peak=2 mean=1.99
+  par-loop slice all                 peak=2 mean=1.99
+  par-loop subtensor all             peak=2 mean=1.99
+  taskloop slice                     peak=2 mean=1.99
+  task slice                         peak=2 mean=2.00
+  par-loop-blas slice all            peak=2 mean=1.98
+  par-loop-blas subtensor all        peak=2 mean=1.99
+===== v_openblas OMP_PLACES=cores OMP_PROC_BIND=spread,close
+cores=2, case 8 with na=(400,400,16,16), q=2, m=400
+  sequential slice                   peak=1 mean=1.00
+  par-blas slice                     peak=2 mean=2.00
+  par-blas subtensor                 peak=2 mean=2.00
+  par-loop slice outer               peak=2 mean=1.99
+  par-loop slice all                 peak=2 mean=1.99
+  par-loop subtensor all             peak=2 mean=1.98
+  taskloop slice                     peak=2 mean=1.98
+  task slice                         peak=2 mean=2.00
+  par-loop-blas slice all            peak=2 mean=1.99
+  par-loop-blas subtensor all        peak=2 mean=1.99
