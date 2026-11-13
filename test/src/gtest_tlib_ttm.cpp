@@ -583,7 +583,8 @@ TEST(SplitThreads, CoresWithinProcessCpus)
     auto const cores = detail::cores;
     EXPECT_GE(cores, 1u);
     EXPECT_LE(cores, limit);
-    if(auto const places = std::getenv("OMP_PLACES"); places && std::string(places) == "cores")
+    if(auto const places = std::getenv("OMP_PLACES"); places && std::string(places) == "cores"){
         EXPECT_EQ(cores, unsigned(omp_get_num_places()));
+    }
 }
 #endif
