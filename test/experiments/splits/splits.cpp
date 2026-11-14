@@ -150,11 +150,25 @@ static timing time_of(detail::plan const& pl, detail::config const& cf, double c
 
 // Flushes the caches before one warm-up and before each timed call. Runs at least reps calls and,
 // for short calls, more until 0.2 s are measured, at most 50: short calls scatter most.
+// WARM=1 runs a tiny ttm with the same configuration on its own data after each flush, so the thread
+// teams of the configuration are ready again while the operands stay cold.
+static bool const warm_teams = std::getenv("WARM") && std::string(std::getenv("WARM")) == "1";
+
 static timing time_cold(detail::plan const& pl, detail::config const& cf, double const* a, double const* b, double* c,
                         st asize, st bsize, st csize, int reps, cache_flush& flush, unsigned cores)
 {
     using clock = std::chrono::steady_clock;
-    auto const flush_all = [&]{ flush(cores, {{a, asize*sizeof(double)}, {b, bsize*sizeof(double)}, {c, csize*sizeof(double)}}); };
+    // the tiny ttm: q = 2, one fused mode, loop_threads calls of an 8 x 2 x 2 gemm
+    auto const dn = std::vector<st>{8, 2, std::max<st>(cf.loop_threads, 1)}, dpi = std::vector<st>{1, 2, 3};
+    auto const dnb = std::vector<st>{2, 2}, dpib = std::vector<st>{1, 2};
+    auto const dw = detail::generate_strides(dn, dpi);
+    auto const dsize = 16*dn[2];
+    auto da = std::vector<double>(dsize, 1.0), db = std::vector<double>(4, 1.0), dc = std::vector<double>(dsize);
+    auto const dpl = detail::plan(1u, 2u, 3u, dn.data(), dw.data(), dpi.data(), dnb.data(), dpib.data(), dn.data(), dw.data());
+    auto const flush_all = [&]{
+        flush(cores, {{a, asize*sizeof(double)}, {b, bsize*sizeof(double)}, {c, csize*sizeof(double)}});
+        if(warm_teams) detail::execute(dpl, cf, da.data(), db.data(), dc.data());
+    };
     flush_all();
     detail::execute(pl, cf, a, b, c);
     auto t = std::vector<double>{};
@@ -178,7 +192,7 @@ int main(int argc, char** argv)
     auto const filter = std::string(argc > 4 ? argv[4] : "");
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
-    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str());
+    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s warm=%d\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str(), int(warm_teams));
     std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,place,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
