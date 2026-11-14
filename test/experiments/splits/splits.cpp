@@ -114,7 +114,7 @@ static std::unique_ptr<double[]> first_touch(st n, double value)
     return v;
 }
 
-struct timing { double median, min, max; };
+struct timing { double median, min, max; int reps; };
 
 // Runs one warm-up and reps timed batches. A batch repeats the call until it takes at least 5 ms,
 // so short calls stay above the resolution of the clock. Returns the time per call.
@@ -134,24 +134,27 @@ static timing time_of(detail::plan const& pl, detail::config const& cf, double c
         t.push_back(seconds(clock::now() - start) / calls);
     }
     std::sort(t.begin(), t.end());
-    return {t[t.size()/2], t.front(), t.back()};
+    return {t[t.size()/2], t.front(), t.back(), reps};
 }
 
-// Flushes the caches before one warm-up and before each of reps timed calls.
+// Flushes the caches before one warm-up and before each timed call. Runs at least reps calls and,
+// for short calls, more until 0.2 s are measured, at most 50: short calls scatter most.
 static timing time_cold(detail::plan const& pl, detail::config const& cf, double const* a, double const* b, double* c, int reps, cache_flush& flush, unsigned cores)
 {
     using clock = std::chrono::steady_clock;
     flush(cores);
     detail::execute(pl, cf, a, b, c);
     auto t = std::vector<double>{};
-    for(int r = 0; r < reps; ++r){
+    auto total = 0.0;
+    while(int(t.size()) < reps || (total < 0.2 && t.size() < 50)){
         flush(cores);
         auto const start = clock::now();
         detail::execute(pl, cf, a, b, c);
         t.push_back(std::chrono::duration<double>(clock::now() - start).count());
+        total += t.back();
     }
     std::sort(t.begin(), t.end());
-    return {t[t.size()/2], t.front(), t.back()};
+    return {t[t.size()/2], t.front(), t.back(), int(t.size())};
 }
 
 int main(int argc, char** argv)
@@ -163,7 +166,7 @@ int main(int argc, char** argv)
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
     std::printf("# cores=%u places=%d reps=%d mode=%s flush=%zu MB\n", cores, omp_get_num_places(), reps, mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0});
-    std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,median_ms,min_ms,max_ms,gflops,status\n");
+    std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
     auto work = 0.0;
@@ -205,7 +208,7 @@ int main(int argc, char** argv)
             if(case67 && chunks > size / pr.n[q-1]){             // more chunks than rows or columns, logged with the reason
                 ++pruned;
                 if(mode != "count")
-                    std::printf("%s,%u,%u,6/7,0,%zu,0,0,%zu,%zu,%u,%u,%u,,,,,pruned:chunks>nn\n",
+                    std::printf("%s,%u,%u,6/7,0,%zu,0,0,%zu,%zu,%u,%u,%u,,,,,,pruned:chunks>nn\n",
                         pr.name.substr(0, pr.name.find(',')).c_str(), p, q, m, pr.n[q-1], m, loop, blas, chunks);
                 continue;
             }
@@ -217,7 +220,7 @@ int main(int argc, char** argv)
             };
             if(loop > 1 && pl.calls() < loop){   // loop threads would idle, logged with the reason
                 ++pruned;
-                if((mode == "run" || mode == "cold")){ head(); std::printf(",,,,pruned:calls<loop\n"); }
+                if((mode == "run" || mode == "cold")){ head(); std::printf(",,,,,pruned:calls<loop\n"); }
                 continue;
             }
             ++measurements;
@@ -227,7 +230,7 @@ int main(int argc, char** argv)
             auto const t  = mode == "cold" ? time_cold(pl, cf, a.get(), b.get(), c.get(), reps, flush, cores)
                                            : time_of(pl, cf, a.get(), b.get(), c.get(), reps);
             head();
-            std::printf("%.4f,%.4f,%.4f,%.2f,measured\n", t.median*1e3, t.min*1e3, t.max*1e3, flop / t.median * 1e-9);
+            std::printf("%.4f,%.4f,%.4f,%.2f,%d,measured\n", t.median*1e3, t.min*1e3, t.max*1e3, flop / t.median * 1e-9, t.reps);
             std::fflush(stdout);
         }
     }
