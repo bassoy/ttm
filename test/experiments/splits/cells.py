@@ -45,7 +45,7 @@ def units(rows):
             cell = ('8', bin_calls(r0['calls']), bin_flop(2*r0['rows']*r0['k']*m), bin_k(r0['k']), bin_m(m))
         else:
             old = max((r for r in full if r['chunks'] == 1 and r['loop'] == 1), key=lambda r: r['g'])
-            size = math.prod(int(e) for e in shape.split('x'))
+            size = math.prod(int(e) for e in shape.split('-')[0].split('x'))
             cell = ('6/7', bin_flop(2*size*m), bin_k(g[0]['k']), bin_m(m))
         best = max(g, key=lambda r: r['g'])
         winner = ('fewer' if best['T'] < P else

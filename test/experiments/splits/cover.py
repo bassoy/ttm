@@ -9,9 +9,15 @@ The candidates are tensors with first-order layout and powers of two as extents,
   v2  dense grid: up to --per-cell problems with distinct shapes for every cell
   v3  covering set: few shapes, every cell hit at least --cover times
 
-Usage: cover.py v2|v3 [--per-cell 3] [--cover 2] > problems.csv
-The output lists name, extents (x-separated), q and m, plus a coverage report on stderr.
+  v4  stratified random sample: extents that are often not powers of two, random layouts of A,
+      B in column- or row-major order, finer cells that add the total work and the shape of
+      the gemm rows, and --cover random problems per cell (seed --seed)
+
+Usage: cover.py v2|v3|v4 [--per-cell 3] [--cover 2] [--seed 1] > problems.csv
+The output lists name, extents (x-separated), q and m, for v4 also the layouts of A and B,
+plus a coverage report on stderr.
 """
+import random
 import argparse
 import itertools
 import math
@@ -70,6 +76,83 @@ def candidates():
                     yield n, q, m, cells_of(n, q, m)
 
 
+def plan_of(n, q, pi):
+    """Case, position qh of q and the (rows, calls) per number of fused modes for layout pi (one-based)."""
+    p = len(n)
+    qh = pi.index(q) + 1
+    ext = [n[m-1] for m in pi]                               # extents in layout order
+    if p < 3:
+        return '1-5', qh, []
+    if qh == 1:
+        return '6', qh, []
+    if qh == p:
+        return '7', qh, []
+    return '8', qh, [(math.prod(ext[:r]), math.prod(ext[r:qh-1]) * math.prod(ext[qh:])) for r in range(1, qh)]
+
+
+def bin_work(w):
+    return 0 if w < 1e8 else 1 if w < 1e10 else 2
+
+
+def bin_rows(rows, k):
+    return 0 if rows < k else 1 if rows < 64*k else 2          # gemm rows below, near or far above K
+
+
+def cells_v4(n, q, m, pi):
+    case, qh, per_r = plan_of(n, q, pi)
+    k, size = n[q-1], math.prod(n)
+    work = 2*size*m
+    if case == '8':
+        return {('8', bin_calls(calls), bin_flop(2*rows*k*m), bin_k(k), bin_m(m), bin_work(work), bin_rows(rows, k))
+                for rows, calls in per_r}
+    if case in ('6', '7'):
+        return {('6/7', bin_flop(work), bin_k(k), bin_m(m))}
+    return set()
+
+
+def extent(rng):
+    """Log-uniform between 2 and 4096, half of them powers of two."""
+    e = 2 ** rng.uniform(1, 12)
+    return 2 ** round(math.log2(e)) if rng.random() < 0.5 else max(2, int(e))
+
+
+def stratified(cover, seed, samples=400000):
+    """Random problems until every reachable cell holds cover of them, cells visited in random order."""
+    rng = random.Random(seed)
+    pool = defaultdict(list)
+    for _ in range(samples):
+        p = rng.choice((3, 4, 5))
+        n = tuple(extent(rng) for _ in range(p))
+        size = math.prod(n)
+        if not MIN_ELEMENTS <= size <= MAX_ELEMENTS:
+            continue
+        pi = list(range(1, p+1))
+        if rng.random() < 0.5:
+            rng.shuffle(pi)
+        q = rng.randint(1, p)
+        m = rng.choice([r for r in RANKS if r <= n[q-1]] + [max(1, n[q-1] // 10)])
+        if size // n[q-1] * m > MAX_ELEMENTS:
+            continue
+        prob = (n, q, m, tuple(pi), rng.choice(('cm', 'rm')))
+        for c in cells_v4(*prob[:4]):
+            pool[c].append(prob)
+    hits = defaultdict(int)
+    chosen = {}
+    cells = list(pool)
+    rng.shuffle(cells)
+    for c in cells:
+        rng.shuffle(pool[c])
+        for prob in pool[c]:
+            if hits[c] >= cover:
+                break
+            if prob in chosen:
+                continue
+            chosen[prob] = cells_v4(*prob[:4])
+            for cc in chosen[prob]:
+                hits[cc] += 1
+    return chosen
+
+
 def name(n):
     return 'x'.join(map(str, n))
 
@@ -118,18 +201,26 @@ def report(chosen):
     for cells in chosen.values():
         for c in cells:
             hits[c] += 1
-    shapes = {n for n, _, _ in chosen}
+    shapes = {k[0] for k in chosen}
     print(f"problems {len(chosen)}, shapes {len(shapes)}, cells {len(hits)}, "
           f"cells hit once {sum(v == 1 for v in hits.values())}", file=sys.stderr)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('variant', choices=['v2', 'v3'])
+    ap.add_argument('variant', choices=['v2', 'v3', 'v4'])
     ap.add_argument('--per-cell', type=int, default=3)
-    ap.add_argument('--cover', type=int, default=2)
+    ap.add_argument('--cover', type=int, default=None)
+    ap.add_argument('--seed', type=int, default=1)
     args = ap.parse_args()
-    chosen = dense(args.per_cell) if args.variant == 'v2' else covering(args.cover)
+    if args.variant == 'v4':
+        chosen = stratified(args.cover or 3, args.seed)
+        report(chosen)
+        print("name,extents,q,m,layout,b")
+        for i, (n, q, m, pi, b) in enumerate(sorted(chosen, key=lambda k: (math.prod(k[0]), k))):
+            print(f"{name(n)}-{name(pi)}-{b}-{i},{name(n)},{q},{m},{name(pi)},{b}")
+        return
+    chosen = dense(args.per_cell) if args.variant == 'v2' else covering(args.cover or 2)
     report(chosen)
     print("name,extents,q,m")
     for (n, q, m) in sorted(chosen, key=lambda k: (len(k[0]), math.prod(k[0]), k)):

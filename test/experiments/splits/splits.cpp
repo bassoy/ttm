@@ -44,7 +44,8 @@ static const std::vector<shape> shapes = {
     {"synth7",      {16, 16, 16, 16, 16, 16, 8}},
 };
 
-struct problem { std::string name; std::vector<st> n; unsigned q; st m; };
+// pi is the layout of A and C (empty: first-order), b_row selects a row-major B.
+struct problem { std::string name; std::vector<st> n; unsigned q; st m; std::vector<st> pi = {}; bool b_row = false; };
 
 // SDRBench and synthetic shapes with every mode and two ranks per mode.
 static std::vector<problem> sdr_problems()
@@ -71,7 +72,7 @@ static std::vector<problem> grid_problems()
     return ps;
 }
 
-// Problems listed by cover.py: name,extents,q,m with x-separated extents.
+// Problems listed by cover.py: name,extents,q,m and optionally layout,b with x-separated extents and layout.
 static std::vector<problem> file_problems(std::string const& path)
 {
     auto ps = std::vector<problem>{};
@@ -82,19 +83,25 @@ static std::vector<problem> file_problems(std::string const& path)
         auto fields = std::vector<std::string>{};
         auto ss = std::istringstream(line);
         for(auto f = std::string{}; std::getline(ss, f, ',');) fields.push_back(f);
-        if(fields.size() != 4) continue;
-        auto n = std::vector<st>{};
-        auto es = std::istringstream(fields[1]);
-        for(auto e = std::string{}; std::getline(es, e, 'x');) n.push_back(std::stoul(e));
-        ps.push_back({fields[0] + ",", n, unsigned(std::stoul(fields[2])), std::stoul(fields[3])});
+        if(fields.size() != 4 && fields.size() != 6) continue;
+        auto const split = [](std::string const& text){
+            auto v = std::vector<st>{};
+            auto es = std::istringstream(text);
+            for(auto e = std::string{}; std::getline(es, e, 'x');) v.push_back(std::stoul(e));
+            return v;
+        };
+        auto pr = problem{fields[0] + ",", split(fields[1]), unsigned(std::stoul(fields[2])), std::stoul(fields[3])};
+        if(fields.size() == 6){ pr.pi = split(fields[4]); pr.b_row = fields[5] == "rm"; }
+        ps.push_back(pr);
     }
     return ps;
 }
 
-static std::vector<st> strides(std::vector<st> const& n)
+// Strides of a tensor with layout pi: the mode pi[0] is contiguous, pi[p-1] has the largest stride.
+static std::vector<st> strides(std::vector<st> const& n, std::vector<st> const& pi)
 {
     auto w = std::vector<st>(n.size(), 1);
-    for(st r = 1; r < n.size(); ++r) w[r] = w[r-1]*n[r-1];
+    for(st r = 1; r < n.size(); ++r) w[pi[r]-1] = w[pi[r-1]-1]*n[pi[r-1]-1];
     return w;
 }
 
@@ -170,15 +177,15 @@ int main(int argc, char** argv)
         auto const p    = unsigned(pr.n.size());
         auto const q    = pr.q;
         auto const m    = pr.m;
-        auto const pia  = [&]{ auto v = std::vector<st>(p); std::iota(v.begin(), v.end(), st{1}); return v; }();
-        auto const wa   = strides(pr.n);
+        auto const pia  = !pr.pi.empty() ? pr.pi : [&]{ auto v = std::vector<st>(p); std::iota(v.begin(), v.end(), st{1}); return v; }();
+        auto const wa   = strides(pr.n, pia);
         auto const size = std::accumulate(pr.n.begin(), pr.n.end(), st{1}, std::multiplies<>());
         if((mode == "run" || mode == "cold") && pr.name != current){ a = first_touch(size, 1.0); current = pr.name; }
 
         auto const nb  = std::vector<st>{m, pr.n[q-1]};
-        auto const pib = std::vector<st>{1, 2};
+        auto const pib = pr.b_row ? std::vector<st>{2, 1} : std::vector<st>{1, 2};
         auto nc = pr.n; nc[q-1] = m;
-        auto const wc    = strides(nc);
+        auto const wc    = strides(nc, pia);
         auto const csize = std::accumulate(nc.begin(), nc.end(), st{1}, std::multiplies<>());
         auto const b     = (mode == "run" || mode == "cold") ? first_touch(m*pr.n[q-1], 1.0) : nullptr;
         auto const c     = (mode == "run" || mode == "cold") ? first_touch(csize, 0.0) : nullptr;
@@ -195,6 +202,13 @@ int main(int argc, char** argv)
         for(unsigned loop = threads; loop >= 1; loop /= 2){
             auto const blas   = threads / loop;
             auto const chunks = case67 ? loop : 1u;
+            if(case67 && chunks > size / pr.n[q-1]){             // more chunks than rows or columns, logged with the reason
+                ++pruned;
+                if(mode != "count")
+                    std::printf("%s,%u,%u,6/7,0,%zu,0,0,%zu,%zu,%u,%u,%u,,,,,pruned:chunks>nn\n",
+                        pr.name.substr(0, pr.name.find(',')).c_str(), p, q, m, pr.n[q-1], m, loop, blas, chunks);
+                continue;
+            }
             auto const pl = detail::plan(fused, q, p, pr.n.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data(), chunks);
             auto const head = [&]{
                 std::printf("%s,%u,%u,%s,%u,%zu,%zu,%zu,%zu,%zu,%u,%u,%u,",
