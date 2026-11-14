@@ -12,6 +12,7 @@
 //   count  prints the number of measurements and the total work without running them
 //   run    measures warm: repeated calls on the same data, short calls in batches of at least 5 ms
 //   cold   flushes the caches of all cores before every timed call, which then runs alone; FLUSH picks how (flush.h)
+// DATA=first places the tensors on the node of the main thread instead of on every node.
 #include <tlib/ttm.h>
 #include "flush.h"
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <set>
 #include <sstream>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -107,10 +109,18 @@ static std::vector<st> strides(std::vector<st> const& n, std::vector<st> const& 
 }
 
 // Allocates n values and touches them in parallel, so the pages land on the NUMA node of the bound threads.
+// DATA picks the NUMA node of the tensors: spread (default) touches them with all cores, so their pages lie
+// on every node; first touches them with the main thread, so they lie on its node as after a serial start.
+static std::string const data = [] {
+    auto const d = std::string(std::getenv("DATA") ? std::getenv("DATA") : "spread");
+    if(d != "spread" && d != "first") throw std::invalid_argument("DATA must be spread or first");
+    return d;
+}();
+
 static std::unique_ptr<double[]> first_touch(st n, double value)
 {
     auto v = std::unique_ptr<double[]>(new double[n]);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) if(data == "spread")
     for(st i = 0; i < n; ++i) v[i] = value;
     return v;
 }
@@ -168,7 +178,7 @@ int main(int argc, char** argv)
     auto const filter = std::string(argc > 4 ? argv[4] : "");
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
-    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0});
+    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str());
     std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,place,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
