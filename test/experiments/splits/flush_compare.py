@@ -22,7 +22,7 @@ def load(path):
     for r in csv.DictReader(l for l in open(path) if not l.startswith('#')):
         if r['status'] != 'measured':
             continue
-        key = (r['shape'], r['q'], r['m'], r['fused'], r['loop'], r['blas'], r['chunks'])
+        key = (r['shape'], r['q'], r['m'], r['fused'], r['loop'], r['blas'], r['chunks'], r.get('place') or 'spread')
         out[key] = (float(r['median_ms']), float(r['min_ms']), float(r['max_ms']))
     return out
 

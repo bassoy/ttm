@@ -35,7 +35,7 @@ def extents(shape):
 
 
 def load(path):
-    probs = defaultdict(lambda: {'cfg': {}, 'r': {}})
+    probs = defaultdict(lambda: {'cfg': {}, 'r': {}, 'all': []})
     P = 0
     for r in csv.DictReader(l for l in open(path) if not l.startswith('#')):
         if r['status'] != 'measured':
@@ -47,7 +47,9 @@ def load(path):
         pr['m'] = int(r['m'])
         pr['size'] = math.prod(extents(r['shape']))
         loop, blas, chunks, fused = int(r['loop']), int(r['blas']), int(r['chunks']), int(r['fused'])
-        pr['cfg'][(fused, loop, blas, chunks)] = float(r['median_ms'])
+        pr['all'].append(float(r['median_ms']))                  # the oracle also sees the compact placement
+        if (r.get('place') or 'spread') == 'spread':
+            pr['cfg'][(fused, loop, blas, chunks)] = float(r['median_ms'])
         if r['case'] == '8':
             pr['r'][fused] = (int(r['calls']), int(r['rows']))
         P = max(P, loop * blas)
@@ -119,7 +121,7 @@ def evaluate(probs, P, choose):
         if t is None:
             missing += 1
             continue
-        eff.append(min(pr['cfg'].values()) / t)
+        eff.append(min(pr['all']) / t)
     geo = math.exp(sum(map(math.log, eff)) / len(eff))
     eff.sort()
     return {'geo': geo, 'median': eff[len(eff)//2], 'within10': sum(e >= 1/1.1 for e in eff) / len(eff),

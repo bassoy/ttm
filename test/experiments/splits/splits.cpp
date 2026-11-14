@@ -6,7 +6,8 @@
 //   grid  constructed shapes (a, b, K, L2) with q = 3: one fused mode gives b*L2 gemm calls of a x K x m,
 //         two fused modes give L2 calls of (a*b) x K x m. The grid spans a, b, K, m and L2.
 //   file  any path ending in .csv: problems from cover.py (name,extents,q,m), e.g. the dense grid v2 or the covering set v3
-// Problems below 2 GFLOP also run with fewer threads T = P/2, P/4, ..., 1, every split of T.
+// Problems below 2 GFLOP also run with fewer threads T = P/2, P/4, ..., 1, every split of T, placed spread over
+// all cores and compact on the first T cores.
 // Usage: splits count|run|cold [reps] [sdr|grid|file.csv] [shape filter], OMP_PLACES and OMP_PROC_BIND come from the caller.
 //   count  prints the number of measurements and the total work without running them
 //   run    measures warm: repeated calls on the same data, short calls in batches of at least 5 ms
@@ -168,7 +169,7 @@ int main(int argc, char** argv)
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
     std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0});
-    std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,median_ms,min_ms,max_ms,gflops,reps,status\n");
+    std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,place,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
     auto work = 0.0;
@@ -210,30 +211,33 @@ int main(int argc, char** argv)
             if(case67 && chunks > size / pr.n[q-1]){             // more chunks than rows or columns, logged with the reason
                 ++pruned;
                 if(mode != "count")
-                    std::printf("%s,%u,%u,6/7,0,%zu,0,0,%zu,%zu,%u,%u,%u,,,,,,pruned:chunks>nn\n",
+                    std::printf("%s,%u,%u,6/7,0,%zu,0,0,%zu,%zu,%u,%u,%u,,,,,,,pruned:chunks>nn\n",
                         pr.name.substr(0, pr.name.find(',')).c_str(), p, q, m, pr.n[q-1], m, loop, blas, chunks);
                 continue;
             }
             auto const pl = detail::plan(fused, q, p, pr.n.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data(), chunks);
-            auto const head = [&]{
-                std::printf("%s,%u,%u,%s,%u,%zu,%zu,%zu,%zu,%zu,%u,%u,%u,",
+            auto const head = [&](char const* place){
+                std::printf("%s,%u,%u,%s,%u,%zu,%zu,%zu,%zu,%zu,%u,%u,%u,%s,",
                     pr.name.substr(0, pr.name.find(',')).c_str(), p, q, case8 ? "8" : case67 ? "6/7" : "1-5", case8 ? fused : 0u, m, pl.calls(),
-                    case8 ? pl.rows() : 0ul, pr.n[q-1], m, loop, blas, chunks);
+                    case8 ? pl.rows() : 0ul, pr.n[q-1], m, loop, blas, chunks, place);
             };
             if(loop > 1 && pl.calls() < loop){   // loop threads would idle, logged with the reason
                 ++pruned;
-                if((mode == "run" || mode == "cold")){ head(); std::printf(",,,,,pruned:calls<loop\n"); }
+                if((mode == "run" || mode == "cold")){ head(""); std::printf(",,,,,pruned:calls<loop\n"); }
                 continue;
             }
-            ++measurements;
-            work += flop * (reps + 1);
-            if(mode == "count") continue;
-            auto const cf = detail::config{loop, blas, loop > 1 ? detail::schedule::loop : detail::schedule::sequential};
-            auto const t  = mode == "cold" ? time_cold(pl, cf, a.get(), b.get(), c.get(), size, m*pr.n[q-1], csize, reps, flush, cores)
-                                           : time_of(pl, cf, a.get(), b.get(), c.get(), reps);
-            head();
-            std::printf("%.4f,%.4f,%.4f,%.2f,%d,measured\n", t.median*1e3, t.min*1e3, t.max*1e3, flop / t.median * 1e-9, t.reps);
-            std::fflush(stdout);
+            for(auto place : {detail::placement::spread, detail::placement::compact}){
+                if(place == detail::placement::compact && (threads == cores || threads == 1u)) continue;   // nothing to place
+                ++measurements;
+                work += flop * (reps + 1);
+                if(mode == "count") continue;
+                auto const cf = detail::config{loop, blas, loop > 1 ? detail::schedule::loop : detail::schedule::sequential, true, place};
+                auto const t  = mode == "cold" ? time_cold(pl, cf, a.get(), b.get(), c.get(), size, m*pr.n[q-1], csize, reps, flush, cores)
+                                               : time_of(pl, cf, a.get(), b.get(), c.get(), reps);
+                head(place == detail::placement::spread ? "spread" : "compact");
+                std::printf("%.4f,%.4f,%.4f,%.2f,%d,measured\n", t.median*1e3, t.min*1e3, t.max*1e3, flop / t.median * 1e-9, t.reps);
+                std::fflush(stdout);
+            }
         }
     }
     std::printf("# measurements=%lu pruned=%lu work=%.1f TFLOP\n", measurements, pruned, work*1e-12);

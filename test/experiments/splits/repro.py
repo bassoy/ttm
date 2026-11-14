@@ -18,7 +18,7 @@ def load(path):
     out = {}
     for r in csv.DictReader(l for l in open(path) if not l.startswith('#')):
         if r['status'] == 'measured':
-            out[(r['shape'], r['q'], r['m'], r['fused'], r['loop'], r['blas'], r['chunks'])] = float(r['median_ms'])
+            out[(r['shape'], r['q'], r['m'], r['fused'], r['loop'], r['blas'], r['chunks'], r.get('place') or 'spread')] = float(r['median_ms'])
     return out
 
 
@@ -38,7 +38,7 @@ def duration(ms):
 
 
 def corners(cfgs, P):
-    return [t for (f, loop, blas, c), t in cfgs.items() if int(loop) * int(blas) == P and (loop == '1' or blas == '1')]
+    return [t for (f, loop, blas, c, place), t in cfgs.items() if int(loop) * int(blas) == P and (loop == '1' or blas == '1')]
 
 
 def main(a_path, b_path, more=None):
@@ -73,14 +73,14 @@ def main(a_path, b_path, more=None):
     print(f"\nProblems {len(pa)}: same winner {same / len(pa):.0%}; the winner of a reaches in b a geo-mean efficiency of "
           f"{geo(eff):.3f}, worst 5 % {eff[len(eff) // 20]:.3f}; oracle time b / a {geo(oracle):.3f}")
 
-    P = max(int(l) * int(bl) for (_, _, _, _, l, bl, _) in common)
+    P = max(int(k[4]) * int(k[5]) for k in common)
     for name, probs in (('a', pa), ('b', pb)):
         g = [min(corners(c, P)) / min(c.values()) for c in probs.values() if corners(c, P)]
         print(f"Gain of the oracle over the better corner at P = {P} in {name}: {geo(g):.3f} over {len(g)} problems")
 
     if more:
         m = by_problem(load(more))
-        Pm = max(int(l) * int(bl) for cfgs in m.values() for (_, l, bl, _) in cfgs)
+        Pm = max(int(k[1]) * int(k[2]) for cfgs in m.values() for k in cfgs)
         both = [p for p in pa if p in m]
         gain = [min(pa[p].values()) / min(m[p].values()) for p in both]
         print(f"\n{more.split('/')[-1]} with P = {Pm}: {len(both)} problems in common")
