@@ -5,11 +5,14 @@
 //   sdr   SDRBench, TuckerMPI and synthetic shapes near their original sizes, every mode q, ranks of 10 and 25 %
 //   grid  constructed shapes (a, b, K, L2) with q = 3: one fused mode gives b*L2 gemm calls of a x K x m,
 //         two fused modes give L2 calls of (a*b) x K x m. The grid spans a, b, K, m and L2.
-// Usage: splits count|run|cold [reps] [sdr|grid] [shape filter], OMP_PLACES and OMP_PROC_BIND come from the caller.
+//   file  any path ending in .csv: problems from cover.py (name,extents,q,m), e.g. the dense grid v2 or the covering set v3
+// Problems below 2 GFLOP also run with fewer threads T = P/2, P/4, ..., 1, every split of T.
+// Usage: splits count|run|cold [reps] [sdr|grid|file.csv] [shape filter], OMP_PLACES and OMP_PROC_BIND come from the caller.
 //   count  prints the number of measurements and the total work without running them
 //   run    measures warm: repeated calls on the same data, short calls in batches of at least 5 ms
 //   cold   flushes the caches of all cores before every timed call, which then runs alone
 #include <tlib/ttm.h>
+#include "flush.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -18,6 +21,7 @@
 #include <fstream>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -67,6 +71,26 @@ static std::vector<problem> grid_problems()
     return ps;
 }
 
+// Problems listed by cover.py: name,extents,q,m with x-separated extents.
+static std::vector<problem> file_problems(std::string const& path)
+{
+    auto ps = std::vector<problem>{};
+    auto in = std::ifstream(path);
+    auto line = std::string{};
+    std::getline(in, line);                                  // header
+    while(std::getline(in, line)){
+        auto fields = std::vector<std::string>{};
+        auto ss = std::istringstream(line);
+        for(auto f = std::string{}; std::getline(ss, f, ',');) fields.push_back(f);
+        if(fields.size() != 4) continue;
+        auto n = std::vector<st>{};
+        auto es = std::istringstream(fields[1]);
+        for(auto e = std::string{}; std::getline(es, e, 'x');) n.push_back(std::stoul(e));
+        ps.push_back({fields[0] + ",", n, unsigned(std::stoul(fields[2])), std::stoul(fields[3])});
+    }
+    return ps;
+}
+
 static std::vector<st> strides(std::vector<st> const& n)
 {
     auto w = std::vector<st>(n.size(), 1);
@@ -82,48 +106,6 @@ static std::unique_ptr<double[]> first_touch(st n, double value)
     for(st i = 0; i < n; ++i) v[i] = value;
     return v;
 }
-
-// Sums the L2 and L3 caches of all CPUs once per cache instance, read from /sys.
-static st cache_bytes()
-{
-    auto seen = std::set<std::string>{};
-    auto total = st{0};
-    auto dir = opendir("/sys/devices/system/cpu");
-    for(auto e = readdir(dir); e; e = readdir(dir)){
-        auto const cpu = std::string(e->d_name);
-        if(cpu.rfind("cpu", 0) != 0 || cpu.size() < 4 || !std::isdigit(cpu[3])) continue;
-        for(int i = 0; i < 8; ++i){
-            auto const base = "/sys/devices/system/cpu/" + cpu + "/cache/index" + std::to_string(i) + "/";
-            auto level = 0; auto shared = std::string{}; auto size = std::string{};
-            if(!(std::ifstream(base + "level") >> level) || level < 2) continue;
-            std::ifstream(base + "shared_cpu_list") >> shared;
-            std::ifstream(base + "size") >> size;
-            if(!seen.insert(std::to_string(level) + ":" + shared).second) continue;
-            auto bytes = st(std::stoul(size));
-            if(size.back() == 'K') bytes <<= 10;
-            if(size.back() == 'M') bytes <<= 20;
-            total += bytes;
-        }
-    }
-    closedir(dir);
-    return total;
-}
-
-// Every bound thread reads and writes its own part of a buffer of twice all L2 and L3 caches,
-// so no core keeps data of the last call in its caches.
-struct cache_flush
-{
-    st size = std::max<st>(2*cache_bytes(), st{64} << 20);
-    std::unique_ptr<char[]> buffer = std::unique_ptr<char[]>(new char[size]);
-    void operator()(unsigned threads)
-    {
-        auto* const p = buffer.get();
-        auto const n = size;
-        #pragma omp parallel for schedule(static) num_threads(threads)
-        for(st i = 0; i < n; i += 64)
-            p[i] = char(p[i] + 1);
-    }
-};
 
 struct timing { double median, min, max; };
 
@@ -178,7 +160,9 @@ int main(int argc, char** argv)
 
     auto measurements = 0ul, pruned = 0ul;
     auto work = 0.0;
-    auto const problems = set == "grid" ? grid_problems() : sdr_problems();
+    auto const problems = set == "grid" ? grid_problems()
+                        : set.size() > 4 && set.substr(set.size()-4) == ".csv" ? file_problems(set)
+                        : sdr_problems();
     auto current = std::string{};
     auto a = std::unique_ptr<double[]>{};
     for(auto const& pr : problems){
@@ -205,9 +189,11 @@ int main(int argc, char** argv)
         auto const case67 = detail::is_case<6>(p, q, pia.data()) || detail::is_case<7>(p, q, pia.data());
         auto const max_fused = case8 ? unsigned(qh-1) : 1u;
 
+        auto const small = flop < 2e9;                       // below 2 GFLOP also fewer threads
         for(unsigned fused = 1; fused <= max_fused; ++fused)
-        for(unsigned loop = cores; loop >= 1; loop /= 2){
-            auto const blas   = cores / loop;
+        for(unsigned threads = cores; threads >= (small ? 1u : cores); threads /= 2)
+        for(unsigned loop = threads; loop >= 1; loop /= 2){
+            auto const blas   = threads / loop;
             auto const chunks = case67 ? loop : 1u;
             auto const pl = detail::plan(fused, q, p, pr.n.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data(), chunks);
             auto const head = [&]{
