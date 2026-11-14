@@ -152,6 +152,9 @@ static timing time_of(detail::plan const& pl, detail::config const& cf, double c
 // for short calls, more until 0.2 s are measured, at most 50: short calls scatter most.
 // WARM=1 runs a tiny ttm with the same configuration on its own data after each flush, so the thread
 // teams of the configuration are ready again while the operands stay cold.
+// TMIN=t runs every problem, whatever its work, with T = P, P/2, ..., t threads.
+static unsigned const tmin = std::getenv("TMIN") ? unsigned(std::atoi(std::getenv("TMIN"))) : 0u;
+
 static bool const warm_teams = std::getenv("WARM") && std::string(std::getenv("WARM")) == "1";
 
 static timing time_cold(detail::plan const& pl, detail::config const& cf, double const* a, double const* b, double* c,
@@ -192,7 +195,7 @@ int main(int argc, char** argv)
     auto const filter = std::string(argc > 4 ? argv[4] : "");
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
-    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s warm=%d\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str(), int(warm_teams));
+    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s warm=%d tmin=%u\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str(), int(warm_teams), tmin);
     std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,place,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
@@ -226,9 +229,10 @@ int main(int argc, char** argv)
         auto const case67 = detail::is_case<6>(p, q, pia.data()) || detail::is_case<7>(p, q, pia.data());
         auto const max_fused = case8 ? unsigned(qh-1) : 1u;
 
-        auto const small = flop < 2e9;                       // below 2 GFLOP also fewer threads
+        auto const small  = flop < 2e9;                      // below 2 GFLOP also fewer threads
+        auto const lowest = tmin > 0 ? tmin : small ? 1u : cores;
         for(unsigned fused = 1; fused <= max_fused; ++fused)
-        for(unsigned threads = cores; threads >= (small ? 1u : cores); threads /= 2)
+        for(unsigned threads = cores; threads >= lowest; threads /= 2)
         for(unsigned loop = threads; loop >= 1; loop /= 2){
             auto const blas   = threads / loop;
             auto const chunks = case67 ? loop : 1u;

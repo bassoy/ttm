@@ -1,0 +1,9 @@
+name,extents,q,m
+miranda/2-mode4,128x192x192x7,4,128
+miranda/2-mode1,128x192x192x7,1,192
+nyx/8-mode4,64x128x128x6,4,64
+hurricane/2-mode4,50x250x250x13,4,50
+hurricane/2-mode1,50x250x250x13,1,250
+sym7-n12-mode7,12x12x12x12x12x12x12,7,12
+sym7-n12-mode1,12x12x12x12x12x12x12,1,12
+gemm-control,2048x512x64,2,512
