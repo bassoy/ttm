@@ -15,7 +15,8 @@ and the largest speedup over the best corner. The gain over the best corner spli
   threads      the oracle over the best configuration with all P threads, i.e. what fewer threads T < P add
 The last column weights by time: the summed time of the best corners over the summed time of the oracles.
 
-Usage: constellation.py result.csv
+Usage: constellation.py result.csv [min_m]
+min_m = 2 leaves out m = 1, which is a ttv with a mode of length 1.
 """
 import math
 import sys
@@ -51,8 +52,9 @@ def best_corner(pr, P):
     return min(corners) if corners else None
 
 
-def main(path):
+def main(path, min_m=1):
     probs, P = load(path)
+    probs = {k: pr for k, pr in probs.items() if pr['m'] >= min_m}
     rows = defaultdict(lambda: defaultdict(list))
     for pr in probs.values():
         oracle = min(pr['all'])
@@ -96,4 +98,4 @@ def main(path):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1)
