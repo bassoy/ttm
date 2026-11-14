@@ -13,7 +13,12 @@ The candidates are tensors with first-order layout and powers of two as extents,
       B in column- or row-major order, finer cells that add the total work and the shape of
       the gemm rows, and --cover random problems per cell (seed --seed)
 
-Usage: cover.py v2|v3|v4 [--per-cell 3] [--cover 2] [--seed 1] > problems.csv
+  v5  targeted sample for the fine grid of blas_scaling.py, case 8 and m >= 2 only: cells are the BLAS speedup
+      of the par-blas gemm with P threads, read from a gemm surface (--gemm), times the calls against P.
+      Counts what --existing (e.g. v4.csv) already holds per cell and adds random problems until every
+      reachable cell holds --target of them
+
+Usage: cover.py v2|v3|v4|v5 [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
 The output lists name, extents (x-separated), q and m, for v4 also the layouts of A and B,
 plus a coverage report on stderr.
 """
@@ -153,6 +158,80 @@ def stratified(cover, seed, samples=400000):
     return chosen
 
 
+SPEEDUP_BINS = [(0, 2, '< 2'), (2, 4, '2-4'), (4, 8, '4-8'), (8, 16, '8-16'), (16, math.inf, '>= 16')]
+CALL_BINS = ['L >= 4P', 'P <= L < 4P', 'only with slices', 'P/4 <= L < P', 'L < P/4']
+
+
+def cell_v5(n, q, m, pi, times, P):
+    """(speedup bin, calls bin) of a case-8 problem, None for other cases."""
+    from blas_scaling import speedup
+    case, qh, per_r = plan_of(n, q, pi)
+    if case != '8':
+        return None
+    rows, L = per_r[-1]                      # the largest subtensors, which par-blas uses
+    slices = per_r[0][1]
+    s = speedup(times, P, rows, n[q-1], m)
+    si = next(label for lo, hi, label in SPEEDUP_BINS if lo <= s < hi)
+    if L >= 4*P:
+        ci = CALL_BINS[0]
+    elif L >= P:
+        ci = CALL_BINS[1]
+    elif slices >= P:
+        ci = CALL_BINS[2]
+    elif slices >= P // 4:
+        ci = CALL_BINS[3]
+    else:
+        ci = CALL_BINS[4]
+    return si, ci
+
+
+def targeted(gemm, existing, target, seed, P=32, samples=400000):
+    """Random problems with m >= 2 for the cells that existing leaves below target."""
+    import csv
+    from blas_scaling import surface
+    times = surface(gemm)
+    have = defaultdict(int)
+    for r in csv.DictReader(open(existing)):
+        n = tuple(int(e) for e in r['extents'].split('x'))
+        pi = tuple(int(e) for e in r['layout'].split('x')) if r.get('layout') else tuple(range(1, len(n)+1))
+        if int(r['m']) < 2:
+            continue
+        c = cell_v5(n, int(r['q']), int(r['m']), pi, times, P)
+        if c:
+            have[c] += 1
+    rng = random.Random(seed)
+    chosen = {}
+    tried = defaultdict(int)
+    for _ in range(samples):
+        p = rng.choice((3, 4, 5, 6))
+        n = tuple(extent(rng) for _ in range(p))
+        size = math.prod(n)
+        if not MIN_ELEMENTS <= size <= MAX_ELEMENTS:
+            continue
+        pi = list(range(1, p+1))
+        if rng.random() < 0.5:
+            rng.shuffle(pi)
+        q = rng.randint(1, p)
+        ranks = [r for r in RANKS if 2 <= r <= n[q-1]] + ([n[q-1] // 10] if n[q-1] >= 20 else [])
+        if not ranks:
+            continue
+        m = rng.choice(ranks)
+        if size // n[q-1] * m > MAX_ELEMENTS:
+            continue
+        c = cell_v5(n, q, m, tuple(pi), times, P)
+        if c is None:
+            continue
+        tried[c] += 1
+        prob = (n, q, m, tuple(pi), rng.choice(('cm', 'rm')))
+        if have[c] < target and prob not in chosen:
+            chosen[prob] = c
+            have[c] += 1
+    print("cells after v5 (existing + new), reachable candidates in brackets:", file=sys.stderr)
+    for si in [label for *_, label in SPEEDUP_BINS]:
+        print(f"  speedup {si:6}: " + "  ".join(f"{ci} {have[(si, ci)]:3} ({tried[(si, ci)]})" for ci in CALL_BINS), file=sys.stderr)
+    return chosen
+
+
 def name(n):
     return 'x'.join(map(str, n))
 
@@ -208,11 +287,21 @@ def report(chosen):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('variant', choices=['v2', 'v3', 'v4'])
+    ap.add_argument('variant', choices=['v2', 'v3', 'v4', 'v5'])
     ap.add_argument('--per-cell', type=int, default=3)
     ap.add_argument('--cover', type=int, default=None)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--gemm', default='gemm-hpc2-32-libomp.csv')
+    ap.add_argument('--existing', default='v4.csv')
+    ap.add_argument('--target', type=int, default=40)
     args = ap.parse_args()
+    if args.variant == 'v5':
+        chosen = targeted(args.gemm, args.existing, args.target, args.seed)
+        print(f"problems {len(chosen)}", file=sys.stderr)
+        print("name,extents,q,m,layout,b")
+        for i, (n, q, m, pi, b) in enumerate(sorted(chosen, key=lambda k: (math.prod(k[0]), k))):
+            print(f"{name(n)}-{name(pi)}-{b}-v5-{i},{name(n)},{q},{m},{name(pi)},{b}")
+        return
     if args.variant == 'v4':
         chosen = stratified(args.cover or 3, args.seed)
         report(chosen)
