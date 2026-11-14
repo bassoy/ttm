@@ -21,7 +21,7 @@ int main(int argc, char** argv)
     auto const reps  = argc > 2 ? std::atoi(argv[2]) : 5;
     auto const cores = detail::cores;
     auto flush = cache_flush{};
-    std::printf("# cores=%u places=%d reps=%d flush=%zu MB\n", cores, omp_get_num_places(), reps, flush.size >> 20);
+    std::printf("# cores=%u places=%d reps=%d flush=%s %zu MB\n", cores, omp_get_num_places(), reps, flush.mode.c_str(), flush.size >> 20);
     std::printf("m,k,n,threads,median_ms,min_ms,max_ms,gflops\n");
 
     auto const Ms = std::vector<st>{16, 64, 256, 1024, 4096, 16384, 65536};
@@ -37,11 +37,12 @@ int main(int argc, char** argv)
             if(mode != "cold") continue;
             detail::set_blas_threads(t);
             auto const call = [&]{ detail::gemm_col_tr2::run<double>(a.data(), b.data(), c.data(), M, N, K, M, N, M); };
-            flush(cores);
+            auto const operands = [&]{ flush(cores, {{a.data(), a.size()*sizeof(double)}, {b.data(), b.size()*sizeof(double)}, {c.data(), c.size()*sizeof(double)}}); };
+            operands();
             call();
             auto times = std::vector<double>{};
             for(int r = 0; r < reps; ++r){
-                flush(cores);
+                operands();
                 auto const start = std::chrono::steady_clock::now();
                 call();
                 times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());

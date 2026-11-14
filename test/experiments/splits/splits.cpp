@@ -10,7 +10,7 @@
 // Usage: splits count|run|cold [reps] [sdr|grid|file.csv] [shape filter], OMP_PLACES and OMP_PROC_BIND come from the caller.
 //   count  prints the number of measurements and the total work without running them
 //   run    measures warm: repeated calls on the same data, short calls in batches of at least 5 ms
-//   cold   flushes the caches of all cores before every timed call, which then runs alone
+//   cold   flushes the caches of all cores before every timed call, which then runs alone; FLUSH picks how (flush.h)
 #include <tlib/ttm.h>
 #include "flush.h"
 #include <algorithm>
@@ -139,15 +139,17 @@ static timing time_of(detail::plan const& pl, detail::config const& cf, double c
 
 // Flushes the caches before one warm-up and before each timed call. Runs at least reps calls and,
 // for short calls, more until 0.2 s are measured, at most 50: short calls scatter most.
-static timing time_cold(detail::plan const& pl, detail::config const& cf, double const* a, double const* b, double* c, int reps, cache_flush& flush, unsigned cores)
+static timing time_cold(detail::plan const& pl, detail::config const& cf, double const* a, double const* b, double* c,
+                        st asize, st bsize, st csize, int reps, cache_flush& flush, unsigned cores)
 {
     using clock = std::chrono::steady_clock;
-    flush(cores);
+    auto const flush_all = [&]{ flush(cores, {{a, asize*sizeof(double)}, {b, bsize*sizeof(double)}, {c, csize*sizeof(double)}}); };
+    flush_all();
     detail::execute(pl, cf, a, b, c);
     auto t = std::vector<double>{};
     auto total = 0.0;
     while(int(t.size()) < reps || (total < 0.2 && t.size() < 50)){
-        flush(cores);
+        flush_all();
         auto const start = clock::now();
         detail::execute(pl, cf, a, b, c);
         t.push_back(std::chrono::duration<double>(clock::now() - start).count());
@@ -165,7 +167,7 @@ int main(int argc, char** argv)
     auto const filter = std::string(argc > 4 ? argv[4] : "");
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
-    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%zu MB\n", cores, omp_get_num_places(), reps, mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0});
+    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0});
     std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
@@ -227,7 +229,7 @@ int main(int argc, char** argv)
             work += flop * (reps + 1);
             if(mode == "count") continue;
             auto const cf = detail::config{loop, blas, loop > 1 ? detail::schedule::loop : detail::schedule::sequential};
-            auto const t  = mode == "cold" ? time_cold(pl, cf, a.get(), b.get(), c.get(), reps, flush, cores)
+            auto const t  = mode == "cold" ? time_cold(pl, cf, a.get(), b.get(), c.get(), size, m*pr.n[q-1], csize, reps, flush, cores)
                                            : time_of(pl, cf, a.get(), b.get(), c.get(), reps);
             head();
             std::printf("%.4f,%.4f,%.4f,%.2f,%d,measured\n", t.median*1e3, t.min*1e3, t.max*1e3, flop / t.median * 1e-9, t.reps);

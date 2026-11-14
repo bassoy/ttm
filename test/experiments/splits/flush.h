@@ -4,6 +4,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <immintrin.h>
+#include <initializer_list>
+#include <stdexcept>
 #include <dirent.h>
 #include <fstream>
 #include <memory>
@@ -38,19 +43,65 @@ static st cache_bytes()
     return total;
 }
 
-// Every bound thread reads and writes its own part of a buffer of twice all L2 and L3 caches,
-// so no core keeps data of the last call in its caches.
+// Empties the caches before a timed call. FLUSH picks how:
+//   write  every bound thread reads and writes its part of a buffer of twice all L2 and L3 caches (default),
+//          which leaves the caches full of dirty lines that the timed call must write back
+//   read   the same, but only reads, which leaves clean lines
+//   evict  clflushopt on the operands only: they leave every cache, C is written back before the clock starts
+//   both   read, then evict
 struct cache_flush
 {
+    struct span { void const* data; st bytes; };
+
+    std::string mode = std::getenv("FLUSH") ? std::getenv("FLUSH") : "write";
     st size = std::max<st>(2*cache_bytes(), st{64} << 20);
     std::unique_ptr<char[]> buffer = std::unique_ptr<char[]>(new char[size]);
-    void operator()(unsigned threads)
+    long sink = 0;
+
+    cache_flush()
+    {
+        if(mode != "write" && mode != "read" && mode != "evict" && mode != "both")
+            throw std::invalid_argument("FLUSH must be write, read, evict or both");
+        // touch every page once, otherwise reads of untouched pages all hit the kernel's zero page
+        auto* const p = buffer.get();
+        #pragma omp parallel for schedule(static)
+        for(st i = 0; i < size; i += 4096)
+            p[i] = 0;
+    }
+
+    void operator()(unsigned threads, std::initializer_list<span> operands = {})
     {
         auto* const p = buffer.get();
         auto const n = size;
-        #pragma omp parallel for schedule(static) num_threads(threads)
-        for(st i = 0; i < n; i += 64)
-            p[i] = char(p[i] + 1);
+        if(mode == "write"){
+            #pragma omp parallel for schedule(static) num_threads(threads)
+            for(st i = 0; i < n; i += 64)
+                p[i] = char(p[i] + 1);
+        }
+        if(mode == "read" || mode == "both"){
+            auto sum = 0l;
+            #pragma omp parallel for schedule(static) num_threads(threads) reduction(+:sum)
+            for(st i = 0; i < n; i += 64)
+                sum += p[i];
+            sink += sum;
+        }
+        if(mode == "evict" || mode == "both")
+            for(auto const& o : operands)
+                evict(threads, static_cast<char const*>(o.data), o.bytes);
+    }
+
+    __attribute__((target("clflushopt")))
+    static void evict(unsigned threads, char const* p, st bytes)
+    {
+        auto const first = reinterpret_cast<std::uintptr_t>(p) & ~std::uintptr_t{63};
+        auto const end   = reinterpret_cast<std::uintptr_t>(p) + bytes;
+        // clflushopt is only ordered by a fence on the thread that issued it
+        #pragma omp parallel num_threads(threads)
+        {
+            #pragma omp for schedule(static)
+            for(auto line = first; line < end; line += 64)
+                _mm_clflushopt(reinterpret_cast<void*>(line));
+            _mm_mfence();
+        }
     }
 };
-
