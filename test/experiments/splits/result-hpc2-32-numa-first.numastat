@@ -1,0 +1,12 @@
+20:12:12 miranda/2-mode1,4,8,spread
+                           Node 0          Node 1           Total
+Total                      795.99          162.78          958.77
+20:12:27 hurricane/2-mode1,1,32,spread
+                           Node 0          Node 1           Total
+Total                     2026.15          162.91         2189.06
+20:12:42 gemm-control,32,1,spread
+                           Node 0          Node 1           Total
+Total                     1192.42          163.16         1355.58
+20:12:57 gemm-control,4,4,spread
+                           Node 0          Node 1           Total
+Total                     1192.15          163.45         1355.60
