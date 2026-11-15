@@ -278,8 +278,9 @@ def struct_shape(p, q, family, K, E):
     Every mode starts at 2 and the rest goes round-robin to the modes of the family. A family with a
     single target mode may grow it to 2^23, the others each mode to 2^13. Then struct_extent moves every
     extent but n_q off the powers of two; the family first at order 6 keeps its other modes at 2, so the
-    zone with fewer calls than cores stays reachable there. Last, the largest mode of the family is
-    rescaled so that the product meets 2^E."""
+    zone with fewer calls than cores stays reachable there. Last, the modes of the family are rescaled
+    one after another, smallest first, each to the integer nearest to its share of the missing factor
+    that is not a power of two of 4 or more, so that the product meets 2^E."""
     e = [1]*p
     rest = E - (p - 1) - int(round(math.log2(K)))
     if rest < 0:
@@ -294,14 +295,23 @@ def struct_shape(p, q, family, K, E):
     keep2 = family == 'first' and p == 6
     n = [2 if (keep2 and e[i] == 1) else struct_extent(2**e[i], i) for i in range(p)]
     n[q-1] = K
-    big = max(target, key=lambda i: n[i])
-    scaled = n[big] * 2**E / math.prod(n)
-    n[big] = max(2, min(2**cap, round(scaled)))
-    if n[big] >= 8 and n[big] & (n[big] - 1) == 0:      # rescaling hit a power of two
-        n[big] += 1
+    # spread the size correction over all modes of the family, then let the largest absorb the rounding
+    for k, i in enumerate(sorted(target, key=lambda i: n[i])):     # small modes first, the largest takes the rest
+        want = n[i] * (2**E / math.prod(n)) ** (1 / (len(target) - k))
+        n[i] = struct_nearest(min(want, 2**cap - 1))
     if not 0.8 <= math.prod(n) / 2**E <= 1.25:
         return None
     return tuple(n)
+
+
+def struct_nearest(x):
+    """The integer of at least 2 nearest to x in log scale that is not a power of two of 4 or more."""
+    lo, hi = max(2, math.floor(x)), max(2, math.ceil(x))
+    while lo > 3 and lo & (lo - 1) == 0:
+        lo -= 1
+    while hi > 3 and hi & (hi - 1) == 0:
+        hi += 1
+    return lo if abs(math.log(lo / x)) <= abs(math.log(hi / x)) else hi
 
 
 def structured():
