@@ -1,0 +1,10 @@
+# host=cf47af53ae44 cpus=0-31  AMD EPYC 9124 16-Core Processor
+# cores=32 places=32, ttm with 32 calls of a 64 x 8 x 8 gemm, median of 300 calls in us
+configuration,back_to_back,after_empty_region,after_flush,after_flush_warm
+32 x 1,8.6,9.1,12.7,10.4
+16 x 2,132.8,95.7,105.5,88.1
+1 x 32,13.5,13.6,43.0,41.4
+16 x 1 spread,8.9,39.4,44.5,10.1
+16 x 1 compact,39.0,93.7,93.3,43.6
+1 x 16 spread,13.6,13.6,46.2,43.8
+1 x 1,8.0,8.0,23.0,24.2
