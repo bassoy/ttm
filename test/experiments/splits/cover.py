@@ -24,7 +24,7 @@ The candidates are tensors with first-order layout and powers of two as extents,
       of each other, three total sizes kept within about 20 %, extents off the powers of two. Problems with the same plan (case,
       every (rows, calls), n-bar, K, m) are measured once; --aliases maps every candidate to it
 
-Usage: cover.py v2|v3|v4|v5|s [--aliases s-alias.csv] [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
+Usage: cover.py v2|v3|v4|v5|s [--aliases sets/s-alias.csv] [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing sets/v4.csv --target 40] > problems.csv
 The output lists name, extents (x-separated), q and m, for v4 also the layouts of A and B,
 plus a coverage report on stderr.
 """
@@ -403,7 +403,7 @@ def main():
     ap.add_argument('--cover', type=int, default=None)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--gemm', default='../gemm/results/hpc2/gemm-hpc2-32-libomp.csv')
-    ap.add_argument('--existing', default='v4.csv')
+    ap.add_argument('--existing', default='sets/v4.csv')
     ap.add_argument('--target', type=int, default=40)
     ap.add_argument('--aliases', default=None, help='s only: also write every candidate and its measured problem to this file')
     args = ap.parse_args()

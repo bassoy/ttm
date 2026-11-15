@@ -2,7 +2,7 @@
 # Builds splits.cpp with AOCL and runs it with OMP_PLACES=cores and OMP_PROC_BIND=spread,close.
 # Runs inside the tensor image (tensor:26.04-aocl is enough), start it from the ttm checkout:
 #   podman run --rm --init --network=none --security-opt label=disable -v $PWD:/ttm:ro tensor:26.04-aocl \
-#     bash /ttm/test/experiments/splits/run.sh <cpus> [count|run|cold] [reps] [sdr|grid] [shape filter] | tee test/experiments/splits/result.csv
+#     bash /ttm/test/experiments/splits/run.sh <cpus> [count|run|cold] [reps] [sdr|grid|problem file] [shape filter] | tee test/experiments/splits/results/<host>/result.csv
 # cpus is a taskset list such as 0-15, the run uses one thread per core in it.
 # RUNTIME=libomp (podman -e) links LLVM OpenMP instead of GCC's libgomp.
 set -e
