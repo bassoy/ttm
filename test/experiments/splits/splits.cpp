@@ -14,7 +14,7 @@
 //   cold   flushes the caches of all cores before every timed call, which then runs alone; FLUSH picks how (flush.h)
 // DATA=first places the tensors on the node of the main thread instead of on every node.
 #include <tlib/ttm.h>
-#include "flush.h"
+#include "../flush/flush.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

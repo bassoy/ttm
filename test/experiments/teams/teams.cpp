@@ -4,7 +4,7 @@
 // and after the cache flush of splits (teams change and data is cold). Median of 300 calls in us.
 // Usage: teams, OMP_PLACES=cores and OMP_PROC_BIND=spread,close come from the caller.
 #include <tlib/ttm.h>
-#include "../splits/flush.h"
+#include "../flush/flush.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

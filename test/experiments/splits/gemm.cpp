@@ -8,7 +8,7 @@
 // throughput: all cores run one single-threaded gemm each on their own operands at the same time,
 // which bounds what par-loop can reach. GFLOP/s counts the work of all cores.
 #include <tlib/ttm.h>
-#include "flush.h"
+#include "../flush/flush.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
