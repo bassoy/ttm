@@ -152,6 +152,9 @@ static timing time_of(detail::plan const& pl, detail::config const& cf, double c
 // for short calls, more until 0.2 s are measured, at most 50: short calls scatter most.
 // WARM=1 runs a tiny ttm with the same configuration on its own data after each flush, so the thread
 // teams of the configuration are ready again while the operands stay cold.
+// PLACE=spread measures fewer threads than cores only placed spread, without compact.
+static bool const compact_too = !(std::getenv("PLACE") && std::string(std::getenv("PLACE")) == "spread");
+
 // TMIN=t runs every problem, whatever its work, with T = P, P/2, ..., t threads.
 static unsigned const tmin = std::getenv("TMIN") ? unsigned(std::atoi(std::getenv("TMIN"))) : 0u;
 
@@ -195,7 +198,7 @@ int main(int argc, char** argv)
     auto const filter = std::string(argc > 4 ? argv[4] : "");
     auto const cores  = detail::cores;
     auto flush = cache_flush{};
-    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s warm=%d tmin=%u\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str(), int(warm_teams), tmin);
+    std::printf("# cores=%u places=%d reps=%d mode=%s flush=%s %zu MB data=%s warm=%d tmin=%u compact=%d\n", cores, omp_get_num_places(), reps, mode.c_str(), flush.mode.c_str(), mode == "cold" ? flush.size >> 20 : st{0}, data.c_str(), int(warm_teams), tmin, int(compact_too));
     std::printf("shape,p,q,case,fused,m,calls,rows,k,n,loop,blas,chunks,place,median_ms,min_ms,max_ms,gflops,reps,status\n");
 
     auto measurements = 0ul, pruned = 0ul;
@@ -255,7 +258,7 @@ int main(int argc, char** argv)
                 continue;
             }
             for(auto place : {detail::placement::spread, detail::placement::compact}){
-                if(place == detail::placement::compact && (threads == cores || threads == 1u)) continue;   // nothing to place
+                if(place == detail::placement::compact && (threads == cores || threads == 1u || !compact_too)) continue;   // nothing to place
                 ++measurements;
                 work += flop * (reps + 1);
                 if(mode == "count") continue;

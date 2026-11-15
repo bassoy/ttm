@@ -19,12 +19,12 @@ The candidates are tensors with first-order layout and powers of two as extents,
       reachable cell holds --target of them
 
   s   structured set for orders 3 to 10, the successor of the sets of the dissertation: every order, q at
-      the first, second, middle, second-to-last and last position, three families that put the mass
-      into the first mode, the modes before q or the modes after q, K and m independent of each other,
-      three total sizes, extents above 8 not powers of two. Problems with the same plan (case, every
-      (rows, calls), n-bar, K, m) are kept once
+      the first, second, middle, second-to-last and last position, four families that put the mass
+      into the first mode, the modes before q, the modes after q or all modes but q, K and m independent
+      of each other, two total sizes, extents off the powers of two. Problems with the same plan (case,
+      every (rows, calls), n-bar, K, m) are measured once; --aliases maps every candidate to it
 
-Usage: cover.py v2|v3|v4|v5|s [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
+Usage: cover.py v2|v3|v4|v5|s [--aliases s-alias.csv] [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
 The output lists name, extents (x-separated), q and m, for v4 also the layouts of A and B,
 plus a coverage report on stderr.
 """
@@ -238,61 +238,86 @@ def targeted(gemm, existing, target, seed, P=32, samples=400000):
     return chosen
 
 
-STRUCT_K = (4, 48, 640)
-STRUCT_M = (2, 24, 160)
-STRUCT_E = (18, 22, 26)            # total size 2^E, before the extents lose their powers of two
-STRUCT_FAMILIES = ('first', 'front', 'back')
+STRUCT_K = (4, 48, 700)
+STRUCT_M = (6, 60, 300)            # with STRUCT_K, K*m lies on both sides of the class borders: 240 | 288 and 2880 | 4200
+STRUCT_E = (18, 26)                # nominal total size 2^E; the transform moves it by a factor 0.4 to 1.5
+
+
+def struct_families(p, q):
+    """The families that differ for this q, named by where they put the mass.
+
+    first: the first mode only (needs a mode before q); front: all modes before q (needs two);
+    back: all modes after q; even: all modes but q."""
+    fams = []
+    if q > 1:
+        fams.append('first')
+    if q > 2:
+        fams.append('front')
+    if q < p:
+        fams.append('back')
+    fams.append('even')
+    return fams
+
+
+def struct_extent(x, i):
+    """Moves an extent off the powers of two, alternating by mode i: 2 stays 2 or becomes 3,
+    4 becomes 3, larger ones become 3/4 or 5/8 of themselves."""
+    if x == 2:
+        return 3 if i % 2 else 2
+    if x == 4:
+        return 3
+    return 3*x//4 if i % 2 == 0 else 5*x//8
 
 
 def struct_shape(p, q, family, K, E):
-    """Extents of order p with n_q = K and the remaining mass in the modes of the family, or None.
+    """Extents of order p with n_q = K and the rest of 2^E in the modes of the family, or None.
 
-    Every mode starts at 2. The rest of 2^E goes round-robin to the first mode, the modes before q or
-    the modes after q; a family without such modes falls back to the other side. Extents of 16 and more
-    become 3/4 or 5/8 of their power of two, alternating by mode, so they are not powers of two."""
+    Every mode starts at 2 and the rest goes round-robin to the modes of the family. One mode may grow
+    to 2^20 in the family first, every mode to 2^13 otherwise. Then struct_extent moves every extent
+    but n_q off the powers of two."""
     e = [1]*p
-    rest = E - p - int(round(math.log2(K))) + 1
+    rest = E - (p - 1) - int(round(math.log2(K)))
     if rest < 0:
         return None
-    front = list(range(q-1))
-    back = list(range(q, p))
-    if family == 'first':
-        target = front[:1] or back[:1]
-    elif family == 'front':
-        target = front or back
-    else:
-        target = back or front
+    others = [i for i in range(p) if i != q-1]
+    target = {'first': others[:1], 'front': list(range(q-1)), 'back': list(range(q, p)), 'even': others}[family]
     for j in range(rest):
         e[target[j % len(target)]] += 1
-    if max(e) > 13:
+    if max(e[i] for i in others) > (20 if family == 'first' else 13):
         return None
-    n = [2**x for x in e]
-    for i in range(p):
-        if n[i] >= 16:
-            n[i] = 3*n[i]//4 if i % 2 == 0 else 5*n[i]//8
+    n = [struct_extent(2**e[i], i) for i in range(p)]
     n[q-1] = K
     return tuple(n)
 
 
 def structured():
-    """The structured set s, one problem per distinct plan, in a fixed order."""
-    chosen = {}
+    """All candidates of the structured set s and, per distinct plan, the one problem that is measured.
+
+    Returns (measured, aliases): measured lists (n, q, m, family, E) once per plan (case, every
+    (rows, calls), n-bar, K, m); aliases maps every candidate (p, q, family, K, m, E) to the index of
+    its measured problem, so figures over order and q have no holes."""
+    measured, aliases, index = [], [], {}
     for p in range(3, 11):
         for q in sorted({1, 2, (p+1)//2, p-1, p}):
-            for family in STRUCT_FAMILIES:
+            for family in struct_families(p, q):
                 for K in STRUCT_K:
                     for m in STRUCT_M:
                         for E in STRUCT_E:
                             n = struct_shape(p, q, family, K, E)
                             if n is None or math.prod(n)//K*m > 1 << 28:      # C at most 2 GB
                                 continue
-                            pi = tuple(range(1, p+1))
-                            case, _, per = plan_of(n, q, pi)
+                            case, _, per = plan_of(n, q, tuple(range(1, p+1)))
                             key = (case, tuple(per), math.prod(n)//K, K, m)
-                            if key not in chosen:
-                                chosen[key] = (n, q, m, family, E)
-    return list(chosen.values())
+                            if key not in index:
+                                index[key] = len(measured)
+                                measured.append((n, q, m, family, E))
+                            aliases.append((p, q, family, K, m, E, n, index[key]))
+    return measured, aliases
 
+
+def struct_name(n, q, m, family, E):
+    """Name of a problem of s; the extents come first, as in v4, so the analysis scripts can read them."""
+    return f"{name(n)}-{name(tuple(range(1, len(n)+1)))}-cm-s-q{q}-{family}-m{m}-E{E}"
 
 def name(n):
     return 'x'.join(map(str, n))
@@ -356,14 +381,20 @@ def main():
     ap.add_argument('--gemm', default='gemm-hpc2-32-libomp.csv')
     ap.add_argument('--existing', default='v4.csv')
     ap.add_argument('--target', type=int, default=40)
+    ap.add_argument('--aliases', default=None, help='s only: also write every candidate and its measured problem to this file')
     args = ap.parse_args()
     if args.variant == 's':
-        chosen = structured()
-        cells = set().union(*(cells_v4(n, q, m, tuple(range(1, len(n)+1))) for n, q, m, _, _ in chosen))
-        print(f"problems {len(chosen)}, cells {len(cells)}", file=sys.stderr)
+        measured, aliases = structured()
+        cells = set().union(*(cells_v4(n, q, m, tuple(range(1, len(n)+1))) for n, q, m, _, _ in measured))
+        print(f"problems {len(measured)}, candidates {len(aliases)}, cells {len(cells)}", file=sys.stderr)
         print("name,extents,q,m,layout,b")
-        for n, q, m, family, E in chosen:
-            print(f"s-p{len(n)}-q{q}-{family}-K{n[q-1]}-m{m}-E{E},{name(n)},{q},{m},{name(tuple(range(1, len(n)+1)))},cm")
+        for n, q, m, family, E in measured:
+            print(f"{struct_name(n, q, m, family, E)},{name(n)},{q},{m},{name(tuple(range(1, len(n)+1)))},cm")
+        if args.aliases:
+            with open(args.aliases, 'w') as f:
+                f.write("p,q,family,K,m,E,extents,measured\n")
+                for p, q, family, K, m, E, n, i in aliases:
+                    f.write(f"{p},{q},{family},{K},{m},{E},{name(n)},{struct_name(*measured[i])}\n")
         return
     if args.variant == 'v5':
         chosen = targeted(args.gemm, args.existing, args.target, args.seed)
