@@ -22,16 +22,16 @@
 #SBATCH --mail-user=cem.bassoy@tuhh.de
 
 set -u
-# $WORK (shared, kept 2 months) holds the inputs, $PERM (shared, snapshots) the results,
-# $SCRATCH (the node's own SSD, gone at reboot) the podman store
+# $WORK (shared, kept 2 months) holds the inputs and the results, $SCRATCH (the node's own SSD, gone at
+# reboot) the podman store. $PERM is read-only on compute nodes: copy the results there from a login node.
 D=$WORK/iccs27
 T=$D/ttm-s                                   # sources, a git archive of the ttm checkout
 IMAGE=$D/tensor-26.04-aocl.tar.zst
-O=$PERM/iccs27/epyc9354-$SLURM_JOBID         # all results of this job
+O=$D/epyc9354-$SLURM_JOBID                   # all results of this job
 CPUS=0-63
 STEPS=${STEPS:-all}                          # all or check
 case $STEPS in all|check) ;; *) echo "STEPS must be all or check, not $STEPS" >&2; exit 1 ;; esac
-mkdir -p $O
+mkdir -p $O || { echo "cannot create $O" >&2; exit 1; }
 log() { echo "$(date +%F' '%T) $*" >> $O/steps.log; }
 failed=0
 # step name command...: runs one step and logs its exit code; a failed step does not stop the job
