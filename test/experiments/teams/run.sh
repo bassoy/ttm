@@ -2,7 +2,7 @@
 # Builds teams.cpp with AOCL and libomp and runs it with OMP_PLACES=cores and OMP_PROC_BIND=spread,close.
 # Runs inside the tensor image (tensor:26.04-aocl is enough), start it from the ttm checkout:
 #   podman run --rm --init --network=none --security-opt label=disable -v $PWD:/ttm:ro tensor:26.04-aocl \
-#     bash /ttm/test/experiments/teams/run.sh <cpus> | tee test/experiments/teams/result.csv
+#     bash /ttm/test/experiments/teams/run.sh <cpus> | tee test/experiments/teams/results/<host>/result.csv
 set -e
 CPUS=${1:-0-7}
 cd /tmp
