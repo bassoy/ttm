@@ -7,6 +7,7 @@ Question: does a cold run of splits.cpp repeat across sockets and across runs? W
 - `drift.csv` lists 16 problems of v4: 8 with drift, 4 stable and 4 short ones.
 - `jobs/hpc2/run-tests.sh` ran the drift problems twice each, with cpus 0-31 and 0-63. Before that it measured STREAM (`../stream/`) and the gemm throughput (`../gemm/`). `monitor-tests.sh` logged the load.
 - `jobs/hpc2/run-block.sh` is the counter-check with warm teams and `KMP_BLOCKTIME=0`.
+- `jobs/hpc2/run-slow-1xT.sh` probed the slow 1 x T with 0-31: the team probe with warm-up, the gemm surface on 0-31 and 0-63, and the drift problems with warm teams, once plain and twice with hot nested teams (`KMP_HOT_TEAMS_MAX_LEVEL=2`, then also `KMP_HOT_TEAMS_MODE=1`). The results are `results/hpc2/result-drift-hpc2-31-warm*.csv` and in `../teams/` and `../gemm/`.
 - `where.cpp` prints on which CPU each thread of a split runs. It showed that 0-63 puts some threads on SMT siblings.
 
 Findings:
@@ -15,6 +16,9 @@ Findings:
 - All runs for the paper therefore use one hardware thread per core.
 
 The details are in the papers repo, `2027-iccs-ttm/misc/notes.md` and `messaufbau.md`.
-Why 1 x T is slower with 0-31 than with 0-63 is still open.
+Why 1 x T is slower with 0-31 than with 0-63 is still open, but it is narrowed down:
+- One gemm alone runs equally fast on both sets. The gap grows with the number of gemm calls: with 1 call it is gone, with 512 calls or more 0-63 is about 2 times faster.
+- Per gemm call, 1 x 2 costs 12-17 µs more than 1 x 1 with 0-31, but only 3-5 µs more with 0-63. The cost sits in the BLAS team of each call, not in the team change after the flush.
+- Hot nested teams make nested splits up to 2 times faster, e.g. 2 x 8 0.47 and 8 x 4 0.57 of the time. 1 x 32 gets 1.35 times slower and 8 x 1 and 16 x 1 10-15 % slower. The oracle of the drift problems stays the same, 1.00-1.02.
 
 The jobs ran against the old layout, with everything under `splits/`.

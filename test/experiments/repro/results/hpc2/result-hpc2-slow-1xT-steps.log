@@ -1,0 +1,7 @@
+22:44:22 start
+22:44:30 teams
+22:46:04 gemm 0-31
+22:47:39 gemm 0-63
+22:54:55 drift
+22:59:23 drift hot2
+23:03:48 drift hot2 mode1
