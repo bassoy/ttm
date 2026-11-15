@@ -21,7 +21,7 @@ The candidates are tensors with first-order layout and powers of two as extents,
   s   structured set for orders 3 to 10, the successor of the sets of the dissertation: every order, q at
       the first, second, middle, second-to-last and last position, four families that put the mass
       into the first mode, the modes before q, the modes after q or all modes but q, K and m independent
-      of each other, two total sizes, extents off the powers of two. Problems with the same plan (case,
+      of each other, three total sizes kept within about 20 %, extents off the powers of two. Problems with the same plan (case,
       every (rows, calls), n-bar, K, m) are measured once; --aliases maps every candidate to it
 
 Usage: cover.py v2|v3|v4|v5|s [--aliases s-alias.csv] [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
@@ -239,21 +239,24 @@ def targeted(gemm, existing, target, seed, P=32, samples=400000):
 
 
 STRUCT_K = (4, 48, 700)
-STRUCT_M = (6, 60, 300)            # with STRUCT_K, K*m lies on both sides of the class borders: 240 | 288 and 2880 | 4200
-STRUCT_E = (18, 26)                # nominal total size 2^E; the transform moves it by a factor 0.4 to 1.5
+STRUCT_M = (6, 60, 1000)           # with STRUCT_K, K*m lies on both sides of the class borders (240 | 288, 2880 and 4000 | 4200);
+                                   # m = 1000 reaches the compute-bound gemm (75 % of the peak needs N near 1024)
+STRUCT_E = (18, 22, 26)            # total size 2^E, kept within about 20 % by struct_shape
+STRUCT_C = 29                      # C has at most 2^29 elements (4 GB)
 
 
 def struct_families(p, q):
     """The families that differ for this q, named by where they put the mass.
 
-    first: the first mode only (needs a mode before q); front: all modes before q (needs two);
-    back: all modes after q; even: all modes but q."""
+    first: the first mode only; front: all modes before q; back: all modes after q; even: all modes
+    but q. A family that would equal even (back for q = 1, front for q = p) or first (front for q = 2)
+    is left out."""
     fams = []
     if q > 1:
         fams.append('first')
-    if q > 2:
+    if 2 < q < p:
         fams.append('front')
-    if q < p:
+    if 1 < q < p:
         fams.append('back')
     fams.append('even')
     return fams
@@ -270,23 +273,34 @@ def struct_extent(x, i):
 
 
 def struct_shape(p, q, family, K, E):
-    """Extents of order p with n_q = K and the rest of 2^E in the modes of the family, or None.
+    """Extents of order p with n_q = K and a total size within about 20 % of 2^E, or None.
 
-    Every mode starts at 2 and the rest goes round-robin to the modes of the family. One mode may grow
-    to 2^20 in the family first, every mode to 2^13 otherwise. Then struct_extent moves every extent
-    but n_q off the powers of two."""
+    Every mode starts at 2 and the rest goes round-robin to the modes of the family. A family with a
+    single target mode may grow it to 2^23, the others each mode to 2^13. Then struct_extent moves every
+    extent but n_q off the powers of two; the family first at order 6 keeps its other modes at 2, so the
+    zone with fewer calls than cores stays reachable there. Last, the largest mode of the family is
+    rescaled so that the product meets 2^E."""
     e = [1]*p
     rest = E - (p - 1) - int(round(math.log2(K)))
     if rest < 0:
         return None
     others = [i for i in range(p) if i != q-1]
     target = {'first': others[:1], 'front': list(range(q-1)), 'back': list(range(q, p)), 'even': others}[family]
+    cap = 23 if len(target) == 1 else 13
     for j in range(rest):
         e[target[j % len(target)]] += 1
-    if max(e[i] for i in others) > (20 if family == 'first' else 13):
+    if max(e[i] for i in others) > cap:
         return None
-    n = [struct_extent(2**e[i], i) for i in range(p)]
+    keep2 = family == 'first' and p == 6
+    n = [2 if (keep2 and e[i] == 1) else struct_extent(2**e[i], i) for i in range(p)]
     n[q-1] = K
+    big = max(target, key=lambda i: n[i])
+    scaled = n[big] * 2**E / math.prod(n)
+    n[big] = max(2, min(2**cap, round(scaled)))
+    if n[big] >= 8 and n[big] & (n[big] - 1) == 0:      # rescaling hit a power of two
+        n[big] += 1
+    if not 0.8 <= math.prod(n) / 2**E <= 1.25:
+        return None
     return tuple(n)
 
 
@@ -304,7 +318,7 @@ def structured():
                     for m in STRUCT_M:
                         for E in STRUCT_E:
                             n = struct_shape(p, q, family, K, E)
-                            if n is None or math.prod(n)//K*m > 1 << 28:      # C at most 2 GB
+                            if n is None or math.prod(n)//K*m > 1 << STRUCT_C:
                                 continue
                             case, _, per = plan_of(n, q, tuple(range(1, p+1)))
                             key = (case, tuple(per), math.prod(n)//K, K, m)

@@ -7,7 +7,7 @@
 //         two fused modes give L2 calls of (a*b) x K x m. The grid spans a, b, K, m and L2.
 //   file  any path ending in .csv: problems from cover.py (name,extents,q,m), e.g. the dense grid v2 or the covering set v3
 // Problems below 2 GFLOP also run with fewer threads T = P/2, P/4, ..., 1, every split of T, placed spread over
-// all cores and compact on the first T cores.
+// all cores and, unless PLACE=spread, compact on the first T cores.
 // Usage: splits count|run|cold [reps] [sdr|grid|file.csv] [shape filter], OMP_PLACES and OMP_PROC_BIND come from the caller.
 //   count  prints the number of measurements and the total work without running them
 //   run    measures warm: repeated calls on the same data, short calls in batches of at least 5 ms
@@ -152,8 +152,13 @@ static timing time_of(detail::plan const& pl, detail::config const& cf, double c
 // for short calls, more until 0.2 s are measured, at most 50: short calls scatter most.
 // WARM=1 runs a tiny ttm with the same configuration on its own data after each flush, so the thread
 // teams of the configuration are ready again while the operands stay cold.
-// PLACE=spread measures fewer threads than cores only placed spread, without compact.
-static bool const compact_too = !(std::getenv("PLACE") && std::string(std::getenv("PLACE")) == "spread");
+// PLACE picks the placements of fewer threads than cores: both (default) measures spread and compact,
+// spread only spread.
+static bool const compact_too = [] {
+    auto const pl = std::string(std::getenv("PLACE") ? std::getenv("PLACE") : "both");
+    if(pl != "both" && pl != "spread") throw std::invalid_argument("PLACE must be both or spread");
+    return pl == "both";
+}();
 
 // TMIN=t runs every problem, whatever its work, with T = P, P/2, ..., t threads.
 static unsigned const tmin = std::getenv("TMIN") ? unsigned(std::atoi(std::getenv("TMIN"))) : 0u;
