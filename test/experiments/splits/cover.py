@@ -18,7 +18,13 @@ The candidates are tensors with first-order layout and powers of two as extents,
       Counts what --existing (e.g. v4.csv) already holds per cell and adds random problems until every
       reachable cell holds --target of them
 
-Usage: cover.py v2|v3|v4|v5 [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
+  s   structured set for orders 3 to 10, the successor of the sets of the dissertation: every order, q at
+      the first, second, middle, second-to-last and last position, three families that put the mass
+      into the first mode, the modes before q or the modes after q, K and m independent of each other,
+      three total sizes, extents above 8 not powers of two. Problems with the same plan (case, every
+      (rows, calls), n-bar, K, m) are kept once
+
+Usage: cover.py v2|v3|v4|v5|s [--per-cell 3] [--cover 2] [--seed 1] [--gemm surface.csv --existing v4.csv --target 40] > problems.csv
 The output lists name, extents (x-separated), q and m, for v4 also the layouts of A and B,
 plus a coverage report on stderr.
 """
@@ -232,6 +238,62 @@ def targeted(gemm, existing, target, seed, P=32, samples=400000):
     return chosen
 
 
+STRUCT_K = (4, 48, 640)
+STRUCT_M = (2, 24, 160)
+STRUCT_E = (18, 22, 26)            # total size 2^E, before the extents lose their powers of two
+STRUCT_FAMILIES = ('first', 'front', 'back')
+
+
+def struct_shape(p, q, family, K, E):
+    """Extents of order p with n_q = K and the remaining mass in the modes of the family, or None.
+
+    Every mode starts at 2. The rest of 2^E goes round-robin to the first mode, the modes before q or
+    the modes after q; a family without such modes falls back to the other side. Extents of 16 and more
+    become 3/4 or 5/8 of their power of two, alternating by mode, so they are not powers of two."""
+    e = [1]*p
+    rest = E - p - int(round(math.log2(K))) + 1
+    if rest < 0:
+        return None
+    front = list(range(q-1))
+    back = list(range(q, p))
+    if family == 'first':
+        target = front[:1] or back[:1]
+    elif family == 'front':
+        target = front or back
+    else:
+        target = back or front
+    for j in range(rest):
+        e[target[j % len(target)]] += 1
+    if max(e) > 13:
+        return None
+    n = [2**x for x in e]
+    for i in range(p):
+        if n[i] >= 16:
+            n[i] = 3*n[i]//4 if i % 2 == 0 else 5*n[i]//8
+    n[q-1] = K
+    return tuple(n)
+
+
+def structured():
+    """The structured set s, one problem per distinct plan, in a fixed order."""
+    chosen = {}
+    for p in range(3, 11):
+        for q in sorted({1, 2, (p+1)//2, p-1, p}):
+            for family in STRUCT_FAMILIES:
+                for K in STRUCT_K:
+                    for m in STRUCT_M:
+                        for E in STRUCT_E:
+                            n = struct_shape(p, q, family, K, E)
+                            if n is None or math.prod(n)//K*m > 1 << 28:      # C at most 2 GB
+                                continue
+                            pi = tuple(range(1, p+1))
+                            case, _, per = plan_of(n, q, pi)
+                            key = (case, tuple(per), math.prod(n)//K, K, m)
+                            if key not in chosen:
+                                chosen[key] = (n, q, m, family, E)
+    return list(chosen.values())
+
+
 def name(n):
     return 'x'.join(map(str, n))
 
@@ -287,7 +349,7 @@ def report(chosen):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('variant', choices=['v2', 'v3', 'v4', 'v5'])
+    ap.add_argument('variant', choices=['v2', 'v3', 'v4', 'v5', 's'])
     ap.add_argument('--per-cell', type=int, default=3)
     ap.add_argument('--cover', type=int, default=None)
     ap.add_argument('--seed', type=int, default=1)
@@ -295,6 +357,14 @@ def main():
     ap.add_argument('--existing', default='v4.csv')
     ap.add_argument('--target', type=int, default=40)
     args = ap.parse_args()
+    if args.variant == 's':
+        chosen = structured()
+        cells = set().union(*(cells_v4(n, q, m, tuple(range(1, len(n)+1))) for n, q, m, _, _ in chosen))
+        print(f"problems {len(chosen)}, cells {len(cells)}", file=sys.stderr)
+        print("name,extents,q,m,layout,b")
+        for n, q, m, family, E in chosen:
+            print(f"s-p{len(n)}-q{q}-{family}-K{n[q-1]}-m{m}-E{E},{name(n)},{q},{m},{name(tuple(range(1, len(n)+1)))},cm")
+        return
     if args.variant == 'v5':
         chosen = targeted(args.gemm, args.existing, args.target, args.seed)
         print(f"problems {len(chosen)}", file=sys.stderr)
