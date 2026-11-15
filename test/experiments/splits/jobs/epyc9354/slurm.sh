@@ -58,7 +58,8 @@ lscpu | grep -q 'EPYC 9354' || { log "not an EPYC 9354 node"; exit 1; }
 S=$SCRATCH/podman-$SLURM_JOBID
 mkdir -p $S/root $S/run $S/tmp && mkdir -p -m 700 $S/xdg
 export XDG_RUNTIME_DIR=$S/xdg TMPDIR=$S/tmp
-trap 'rm -rf $S' EXIT
+# the image layers keep read-only directories, so give them write permission before removing the store
+trap 'chmod -R u+rwx $S 2>/dev/null; rm -rf $S' EXIT
 P="podman --root $S/root --runroot $S/run --storage-driver vfs --storage-opt vfs.ignore_chown_errors=true"
 $P version >> $O/machine.txt 2>&1
 # crun with --cgroups=disabled keeps the container in the cgroup of the job; the host name goes into the CSV headers
