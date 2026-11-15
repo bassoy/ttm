@@ -402,7 +402,7 @@ def main():
     ap.add_argument('--per-cell', type=int, default=3)
     ap.add_argument('--cover', type=int, default=None)
     ap.add_argument('--seed', type=int, default=1)
-    ap.add_argument('--gemm', default='gemm-hpc2-32-libomp.csv')
+    ap.add_argument('--gemm', default='../gemm/results/hpc2/gemm-hpc2-32-libomp.csv')
     ap.add_argument('--existing', default='v4.csv')
     ap.add_argument('--target', type=int, default=40)
     ap.add_argument('--aliases', default=None, help='s only: also write every candidate and its measured problem to this file')

@@ -2,7 +2,7 @@
 # Builds gemm.cpp with AOCL and measures the cold gemm surface with OMP_PLACES=cores and OMP_PROC_BIND=close.
 # Runs inside the tensor image, start it from the ttm checkout:
 #   podman run --rm --init --network=none --security-opt label=disable -v $PWD:/ttm:ro tensor:26.04-aocl \
-#     bash /ttm/test/experiments/splits/run-gemm.sh <cpus> [count|cold] [reps] | tee test/experiments/splits/gemm.csv
+#     bash /ttm/test/experiments/gemm/run.sh <cpus> [count|cold|throughput] [reps] | tee test/experiments/gemm/results/<host>/gemm.csv
 # RUNTIME=libomp (podman -e) links LLVM OpenMP instead of GCC's libgomp.
 set -e
 CPUS=${1:-0-3}
