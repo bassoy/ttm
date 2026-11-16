@@ -213,7 +213,7 @@ auto split = tlib::ttm::create_plan(problem_q4, { .chunks = 4 });  // L = 4, the
 1. Plan: `shape()` and `calls()` match for every case and every valid `r̂`. The work of all calls adds up to the whole TTM.
 2. Executor: every split gives the sequential result. Inside the loop, `get_blas_threads() == P_blas` holds.
 3. Whole: the existing tests run through the old wrappers. A new test covers the grid of `r̂`, splits and schedules.
-4. Experiments: `test/experiments/variants` and `binding` show that the new paths use at most P threads and stay in their blocks.
+4. Experiments: `variant-threads` and `nested-binding` in the repository iccs27-experiments show that the new paths use at most P threads and stay in their blocks. Until 2026-11-16 they lay in `test/experiments`, tag `iccs27-import`.
 
 ## Open questions
 

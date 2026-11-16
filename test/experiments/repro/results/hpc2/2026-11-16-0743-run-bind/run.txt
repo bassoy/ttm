@@ -1,8 +1,0 @@
-id=2026-11-16-0743-run-bind
-revision=HEAD
-commit=88e1ca5
-script=repro/jobs/hpc2/run-bind.sh
-host=hpc2
-start=2026-11-16T07:44:15+01:00
-image=7ae7a1e576b6
-repeat=test/experiments/launch.sh hpc2 repro/jobs/hpc2/run-bind.sh 88e1ca5

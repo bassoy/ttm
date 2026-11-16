@@ -1,9 +1,0 @@
-id=2026-11-16-0733-run-calls
-revision=360063e
-commit=360063e
-script=calls/jobs/hpc2/run-calls.sh
-host=hpc2
-start=2026-11-16T07:33:31+01:00
-image=7ae7a1e576b6
-repeat="test/experiments/launch.sh hpc2 calls/jobs/hpc2/run-calls.sh"
-note=started by hand before launch.sh existed; job.sh is the script as it ran, with fixed paths under /usertemp/ti6/ccs6954/iccs27
