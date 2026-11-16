@@ -17,8 +17,8 @@ git cat-file -e "$C:test/experiments/$J" || { echo "$J does not exist in $C" >&2
 [ "$REV" = HEAD ] && ! git diff --quiet HEAD -- . && echo "warning: uncommitted changes are not part of the run" >&2
 ID=$(date +%F-%H%M)-$(basename "$J" .sh)
 S=tuhh${H#hpc}
-if ! ssh -n -o BatchMode=yes $S "test -s $D/src/ttm-$C/COMMIT"; then
-  git archive --prefix=ttm-$C/ "$C" | ssh -o BatchMode=yes $S "mkdir -p $D/src && tar -x -C $D/src && echo $C > $D/src/ttm-$C/COMMIT"
+if ! ssh -n -o BatchMode=yes $S "test -s $D/src/ttm-$C/COMMIT -a -f $D/src/ttm-$C/test/experiments/$J"; then
+  git -C "$(git rev-parse --show-toplevel)" archive --prefix=ttm-$C/ "$C" | ssh -o BatchMode=yes $S "mkdir -p $D/src && tar -x -C $D/src && echo $C > $D/src/ttm-$C/COMMIT"
 fi
 ssh -n -o BatchMode=yes $S "set -e; O=$D/runs/$ID; T=$D/src/ttm-$C; mkdir -p \$O; cp \$T/test/experiments/$J \$O/job.sh
   { echo id=$ID; echo revision=$REV; echo commit=$C; echo script=$J; echo host=\$(hostname -s); echo start=\$(date -Iseconds)
