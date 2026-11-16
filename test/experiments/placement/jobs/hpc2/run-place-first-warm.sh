@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths, sources from commit c3078d3 in the new layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # hpc2: v4a on cpus 0-31 (one thread per core) with the tensors filled by the main thread (DATA=first),
 # cold with warm teams (WARM=1), both placements. The partner with the tensors filled by all cores is v4warm.
 D=/usertemp/ti6/ccs6954/iccs27; T=$D/ttm-first-warm

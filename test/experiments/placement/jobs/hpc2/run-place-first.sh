@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # After run-place.sh: v4a on all 32 cores of hpc2 with the tensors on the node of the main thread (DATA=first).
 D=/usertemp/ti6/ccs6954/iccs27
 while [ ! -f $D/run-place.done ]; do sleep 30; done

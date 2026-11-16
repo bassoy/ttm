@@ -19,7 +19,22 @@ The interpretation for the paper is in the papers repo, `2027-iccs-ttm/misc/note
 - `launch.sh hpc2 <job> <commit>` repeats an old run with the sources of that commit.
 - The Slurm job `splits/jobs/epyc9354/slurm.sh` follows the same idea with `sbatch`. It writes to `$WORK/iccs27/epyc9354-<job id>/`.
 
-Results from before 2026-11-16 lie directly in `results/<host>/`, and their job scripts in `jobs/<host>/` use fixed paths.
+## Old job scripts
+
+Results from before 2026-11-16 lie directly in `results/<host>/`. Their job scripts in `jobs/<host>/` are records of what ran.
+They used fixed paths under `/usertemp/ti6/ccs6954/iccs27` and copies of the checkout, most without a commit and in the old layout where everything lay in `splits/`.
+Only the probes of the slow 1 x T (eea18ac) and the placement run with `DATA=first` and `WARM=1` (c3078d3) name their commit.
+Their CSV headers name the host, the cpu set and the settings of each run. To repeat one, port it to `T` and `O` and start it with `launch.sh`.
+
+| Old path in `splits/` | Now |
+|---|---|
+| `v2.csv` … `v5.csv`, `v4a.csv`, `v4b.csv`, `s.csv` | `splits/sets/` (v4a and v4b are the two halves of v4) |
+| `drift.csv` | `repro/drift.csv` |
+| `numa-probe.csv` | `numa/numa-probe.csv` |
+| `gemm.cpp`, `run-gemm.sh` | `gemm/gemm.cpp`, `gemm/run.sh` |
+| `flush.h` | `flush/flush.h` |
+| `result-yoga-4-flush/` | `flush/results/yoga/result-yoga-4-flush/` |
+| `result-<host>-*.csv` | `<topic>/results/<host>/`, the topic as in the tables above |
 
 ## The configuration space of ttm
 

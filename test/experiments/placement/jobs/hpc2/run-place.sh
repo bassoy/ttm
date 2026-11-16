@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # v4a on all 32 cores of hpc2, every split below 32 threads spread and compact, cold, at least 10 calls.
 D=/usertemp/ti6/ccs6954/iccs27
 cd $D/ttm-place

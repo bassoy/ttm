@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # hpc2: the team-cost probe on all 32 cores, then all of v4 (v4a and v4b) on all 32 cores, cold with warm teams
 # (WARM=1), tensors touched by all cores, both placements.
 D=/usertemp/ti6/ccs6954/iccs27; T=$D/ttm-v4warm

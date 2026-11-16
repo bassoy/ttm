@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # NUMA probe on hpc2: memory-bound cases 6/7 with m = n1 and a compute-bound control, 32 and 16 threads,
 # spread and compact, tensors on node 0 (DATA=first) or on both nodes (DATA=spread), warm teams.
 # numastat logs where the pages of the running splits process lie.

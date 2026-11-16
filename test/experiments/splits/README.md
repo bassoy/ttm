@@ -9,7 +9,7 @@ Question: how much does the whole configuration space gain over the corners par-
 
 Jobs:
 - `jobs/hpc2/`: grid and SDR (`run-all.sh`, `run-cold.sh`), v2 and v3 (`run-v23.sh`), v4a with cpus 0-63 (`run-v4a.sh`), and v4warm with cpus 0-31 and warm teams (`run-v4warm.sh` with `monitor-v4warm.sh`).
-- `jobs/hpc3/run-v4b.sh`: the second half of v4.
+- `jobs/hpc3/run-v4b.sh`: the second half of v4. `sets/v4a.csv` and `sets/v4b.csv` are the two halves.
 - `jobs/epyc9354/slurm.sh`: the set s on a whole EPYC 9354 node of the cluster. It also measures teams, STREAM and the gemm surface on the same node. `~/slurm/iccs27/epyc9354/splits.sh` on the cluster links to it.
 
 Results:

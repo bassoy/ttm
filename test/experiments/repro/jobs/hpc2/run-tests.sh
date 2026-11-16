@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # hpc2, after v4warm: STREAM on 32 cores, the gemm throughput of 32 single-threaded gemm,
 # then the drift test, the drifted problems of v4a cold without warm teams on cpus 0-31 and 0-63, twice each.
 D=/usertemp/ti6/ccs6954/iccs27; T=$D/ttm-tests

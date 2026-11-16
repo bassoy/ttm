@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # Flush comparison on one socket of hpc2: waits for the v4a run of this socket, then three interleaved
 # rounds of the four FLUSH variants on the 60 problems of result-yoga-4-flush/sub.csv.
 s=$1; cpus=$2

@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths, sources from commit eea18ac in the new layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # hpc2, after the DATA=first rerun: why are 1 x T and other splits with few BLAS threads slower with
 # cpus 0-31 than with 0-63? Three probes, all with libomp:
 # the team probe with the new column after flush with warm-up, the cold gemm surface on 0-31 and again

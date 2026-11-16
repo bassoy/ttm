@@ -1,4 +1,6 @@
 #!/bin/bash
+# Record of a run before launch.sh: fixed paths and an uncommitted copy of the checkout, partly in the old layout.
+# Where the files it names lie now: test/experiments/README.md, section "Old job scripts".
 # Logs every 20 s who is logged in, the load, the CPU use of other users and the progress of the run.
 me=$(whoami)
 D=/usertemp/ti6/ccs6954/iccs27
