@@ -15,4 +15,5 @@ Finding (run 2026-11-16-0733): the binding makes the difference, not the cpu set
 - With `OMP_PROC_BIND=spread,close`, as in splits.cpp, a gemm with T >= 2 BLAS threads costs 12-20 µs more per call than with T = 1.
 - With `close`, as in gemm.cpp, the extra cost is 1-5 µs. 0-31 and 0-63 hardly differ.
 - `KMP_BLOCKTIME=0` makes every call slower, infinite helps nothing over the default.
-- In ttm the split 1 x T opens the BLAS team on the first level. `spread,close` therefore spreads its threads, while the BLAS teams inside loop threads get `close`.
+- In ttm the split 1 x T opens the BLAS team on the first level. That team gets `spread`, while the BLAS teams inside loop threads get `close`.
+- The cost does not come from the distance between the sockets. At T = 32 both bindings use the same cores, and `spread` still costs 15.3 µs per call against 4.9 µs.
