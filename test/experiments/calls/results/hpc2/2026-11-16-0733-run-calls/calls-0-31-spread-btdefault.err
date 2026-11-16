@@ -1,0 +1,2 @@
+time="2026-11-16T07:33:31+01:00" level=error msg="cannot find UID/GID for user ccs6954: no subuid ranges found for user \"ccs6954\" in /etc/subuid - check rootless mode in man pages."
+time="2026-11-16T07:33:31+01:00" level=warning msg="Using rootless single mapping into the namespace. This might break some images. Check /etc/subuid and /etc/subgid for adding sub*ids if not using a network user"

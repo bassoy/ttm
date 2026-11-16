@@ -1,0 +1,13 @@
+07:33:31 start 360063e
+07:33:40 calls-0-31-spread-btdefault rc=0
+07:33:52 calls-0-31-spread-bt0 rc=0
+07:34:02 calls-0-31-spread-btinfinite rc=0
+07:34:08 calls-0-31-close-btdefault rc=0
+07:34:16 calls-0-31-close-bt0 rc=0
+07:34:22 calls-0-31-close-btinfinite rc=0
+07:34:30 calls-0-63-spread-btdefault rc=0
+07:34:41 calls-0-63-spread-bt0 rc=0
+07:34:54 calls-0-63-spread-btinfinite rc=0
+07:35:00 calls-0-63-close-btdefault rc=0
+07:35:08 calls-0-63-close-bt0 rc=0
+07:35:14 calls-0-63-close-btinfinite rc=0

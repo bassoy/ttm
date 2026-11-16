@@ -6,6 +6,21 @@ A folder holds the program, a `run.sh` that builds and runs it in the tensor ima
 Job scripts for one machine live in `jobs/<host>/`, their results in `results/<host>/`.
 The interpretation for the paper is in the papers repo, `2027-iccs-ttm/misc/notes.md`.
 
+## Running a job on a login node
+
+`launch.sh` and `fetch.sh` make every run repeatable. From the ttm checkout:
+
+    test/experiments/launch.sh hpc2 calls/jobs/hpc2/run-calls.sh     # prints the run id
+    test/experiments/fetch.sh hpc2 <id>                              # copies the run into calls/results/hpc2/<id>/
+
+- `launch.sh` sends a git archive of the commit to the host, once per commit, and starts the job script there in its own run folder.
+- The run folder holds `run.txt` (commit, host, start, image and the command that repeats the run), `job.sh` (the script as it ran), the results, `steps.log` and `done` at the end.
+- A job script takes the sources from `T` and writes everything into `O`. It must not use other paths.
+- `launch.sh hpc2 <job> <commit>` repeats an old run with the sources of that commit.
+- The Slurm job `splits/jobs/epyc9354/slurm.sh` follows the same idea with `sbatch`. It writes to `$WORK/iccs27/epyc9354-<job id>/`.
+
+Results from before 2026-11-16 lie directly in `results/<host>/`, and their job scripts in `jobs/<host>/` use fixed paths.
+
 ## The configuration space of ttm
 
 | Folder | Question |
