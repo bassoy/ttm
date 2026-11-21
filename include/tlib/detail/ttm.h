@@ -630,6 +630,7 @@ inline void ttm(
 
         const auto gcount = index_t(pp);
         const auto gsize  = ivector(pp,1);
+        auto const levels = blas_levels{};
 
         if constexpr (std::is_same_v<value_t,double>){
             cblas_dgemm_batch (L,Ta.data(),Tb.data(), Ma.data(),Na.data(),Ka.data(), ALPHAa.data(), (const value_t**)Aa.data(),LDAa.data(), (const value_t**)Ba.data(),LDBa.data(), BETAa.data(), Ca.data(),LDCa.data(), gcount, gsize.data());

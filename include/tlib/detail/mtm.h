@@ -52,6 +52,40 @@
 
 namespace tlib::ttm::detail {
 
+/* @brief Lets a BLAS call open one team below the level active in the calling thread and none below that one
+ *
+ * A BLAS may open further teams inside its own whenever OpenMP allows another level: the sgemv of AOCL-BLAS 4.2 does
+ * so for a single edge row of its sgemm, with 6 threads for each BLAS thread. One team below the caller is all a BLAS
+ * needs, and a BLAS set to one thread opens none. The limit counts from omp_get_active_level(), so it holds in every
+ * policy, inside a parallel region of the caller and whatever max-active-levels the caller set. The destructor
+ * restores the value of the calling task.
+*/
+class blas_levels
+{
+public:
+    blas_levels()
+    {
+#ifdef _OPENMP
+        levels_ = omp_get_max_active_levels();
+        omp_set_max_active_levels(omp_get_active_level() + 1);
+#endif
+    }
+
+    ~blas_levels()
+    {
+#ifdef _OPENMP
+        omp_set_max_active_levels(levels_);
+#endif
+    }
+
+    blas_levels(blas_levels const&) = delete;
+    blas_levels& operator=(blas_levels const&) = delete;
+
+private:
+    [[maybe_unused]] int levels_ = 0;
+};
+
+
 struct cblas_layout {};
 
 struct cblas_row : cblas_layout { 
@@ -94,6 +128,7 @@ public:
     {
         auto alpha = value_t(1.0);
         auto beta  = value_t(0.0);
+        auto const levels = blas_levels{};
 
         if constexpr (std::is_same_v<value_t,float>)
             cblas_sgemm(layout, transA, transB, m,n,k, alpha, A,lda, B,ldb, beta, C, ldc);
@@ -134,6 +169,7 @@ public:
         auto beta  = value_t(0.0);
         auto incx  = 1;
         auto incy  = 1;
+        auto const levels = blas_levels{};
         if constexpr (std::is_same_v<value_t,float>)
             cblas_sgemv(layout, noTrA, m,n, alpha, A,lda, x,incx, beta, y,incy);
         else
