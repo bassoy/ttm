@@ -212,13 +212,13 @@ inline thread_split split_threads(unsigned loop_threads, std::size_t iterations)
     return {loop_threads, std::max(1u, cores/loop_threads)};
 }
 
-/* @brief Limits the active levels to the active level of the caller plus levels until destruction
+/* @brief Raises the limit of the active levels to at least the active level of the caller plus levels until destruction
  *
- * A ttm call sets the limit once, outside of every parallel region it opens, because omp_set_max_active_levels is only
- * specified there. levels counts the teams below the caller: 1 for the BLAS team of a sequential or single call,
- * 2 for a loop team and the BLAS teams below it, and one more for the team of a compact placement.
- * The limit stays unchanged if the caller runs inside a parallel region, then the caller owns it.
- * static_mkl disables the dynamic threads of MKL, so a loop thread gets the BLAS threads that it asks for.
+ * levels counts the teams below the caller: 1 for the BLAS team of a sequential or single call, 2 for a loop team and
+ * the BLAS teams below it, and one more for the team of a compact placement. The limit never drops below the value
+ * that the caller set. max-active-levels-var belongs to the data environment of a task in OpenMP 5, so a caller inside
+ * a parallel region changes only its own value, and the destructor restores it. Each BLAS call caps its own team
+ * with blas_levels. static_mkl disables the dynamic threads of MKL, so a loop thread gets the BLAS threads that it asks for.
 */
 class nested_parallelism
 {
@@ -226,11 +226,8 @@ public:
     explicit nested_parallelism(int levels = 2, bool static_mkl = true)
     {
 #ifdef _OPENMP
-        if(!in_parallel()){
-            levels_ = omp_get_max_active_levels();
-            omp_set_max_active_levels(omp_get_active_level() + levels);
-            set_    = true;
-        }
+        levels_ = omp_get_max_active_levels();
+        omp_set_max_active_levels(std::max(levels_, omp_get_active_level() + levels));
 #endif
 #ifdef USE_MKL
         if(static_mkl){
@@ -245,8 +242,7 @@ public:
     ~nested_parallelism()
     {
 #ifdef _OPENMP
-        if(set_)
-            omp_set_max_active_levels(levels_);
+        omp_set_max_active_levels(levels_);
 #endif
 #ifdef USE_MKL
         if(mkl_)
@@ -260,7 +256,6 @@ public:
 private:
     [[maybe_unused]] int  levels_  = 1;
     [[maybe_unused]] int  dynamic_ = 1;
-    [[maybe_unused]] bool set_     = false;
     [[maybe_unused]] bool mkl_     = false;
 };
 
@@ -611,7 +606,7 @@ inline void execute_spread(plan const& pl, config const& cf, const value_t *a, c
  * at least T neighbouring places. Only thread 0 works, so the plan runs inside the first block.
  * The other members wait at the barrier: letting them sleep would cost a wake-up of about 5 us per call.
  * One thread runs on the first place either way.
- * The limit of the active levels is set here, before the first parallel region, and not inside a region.
+ * The limit of the active levels is raised here for the whole call, see nested_parallelism.
 */
 template<class value_t>
 inline void execute(plan const& pl, config const& cf, const value_t *a, const value_t *b, value_t *c)

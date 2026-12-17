@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
-#include <optional>
 #include <initializer_list>
 #include <type_traits>
 
@@ -90,20 +89,6 @@ private:
 };
 
 
-/* @brief True if the calling thread runs inside an active parallel region
- *
- * omp_set_max_active_levels is only specified outside parallel regions. ttm sets the limit for a whole call before it
- * opens a region, so the wrappers below set it themselves only when they run outside of one.
-*/
-inline bool in_parallel()
-{
-#ifdef _OPENMP
-    return omp_in_parallel() != 0;
-#else
-    return false;
-#endif
-}
-
 /* @brief Throws if a value does not fit into the int that the LP64 interface of the BLAS takes
  *
  * The cblas calls take int for dimensions and leading dimensions. A larger value would wrap silently.
@@ -158,9 +143,7 @@ public:
     {
         auto alpha = value_t(1.0);
         auto beta  = value_t(0.0);
-        auto levels = std::optional<blas_levels>{};
-        if(!in_parallel())
-            levels.emplace();
+        auto const levels = blas_levels{};
 
         if constexpr (std::is_same_v<value_t,float>)
             cblas_sgemm(layout, transA, transB, m,n,k, alpha, A,lda, B,ldb, beta, C, ldc);
@@ -201,9 +184,7 @@ public:
         auto beta  = value_t(0.0);
         auto incx  = 1;
         auto incy  = 1;
-        auto levels = std::optional<blas_levels>{};
-        if(!in_parallel())
-            levels.emplace();
+        auto const levels = blas_levels{};
         if constexpr (std::is_same_v<value_t,float>)
             cblas_sgemv(layout, noTrA, m,n, alpha, A,lda, x,incx, beta, y,incy);
         else
