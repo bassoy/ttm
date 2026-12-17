@@ -18,270 +18,138 @@
 #include <tlib/ttm.h>
 #include <gtest/gtest.h>
 #include "gtest_aux.h"
+#include "ttm_reference.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <numeric>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 using namespace tlib::ttm;
+namespace gt = tlib::gtest;
 
-template<class value_type, class size_type>
-inline void 
-ttm_init_recursive(
-        const size_type r,
-        const size_type q1,
-        size_type j,
-        size_type& k,
-        std::vector<value_type> & a,
-        std::vector<size_type> const& na,
-        std::vector<size_type> const& wa,
-        std::vector<size_type> const& pia)
+
+// Calls the public ttm, or detail::ttm with extra arguments after the order p, e.g. the number of loop threads.
+// B holds distinct values, a wrong transpose or leading dimension of B changes C.
+template<class value_type, class execution_policy, class slicing_policy, class fusion_policy, class ... extra_t>
+inline void call_ttm(unsigned q, unsigned p,
+                     value_type const* a, gt::indices_t const& na, gt::indices_t const& wa, gt::indices_t const& pia,
+                     std::vector<value_type> const& b, gt::indices_t const& nb, gt::indices_t const& pib,
+                     value_type* c, gt::indices_t const& nc, gt::indices_t const& wc, extra_t ... extra)
 {
-    if(r==q1)
-        ttm_init_recursive(r-1,q1,j,k, a, na, wa, pia);
-    else if(r>0 && r!=q1)
-        for(auto i = 0ul; i < na[pia[r-1]-1]; ++i, j+=wa[pia[r-1]-1])
-            ttm_init_recursive(r-1,q1,j,k, a, na, wa, pia);
+    if constexpr (sizeof...(extra) == 0)
+        ttm(execution_policy(), slicing_policy(), fusion_policy(), q, p,
+            a, na.data(), wa.data(), pia.data(), b.data(), nb.data(), pib.data(), c, nc.data(), wc.data());
     else
-        for(auto i = 0ul; i < na[pia[q1-1]-1]; ++i, j+=wa[pia[q1-1]-1])
-            a[j] = ++k;
+        detail::ttm(execution_policy(), slicing_policy(), fusion_policy(), q, p, extra...,
+            a, na.data(), wa.data(), pia.data(), b.data(), nb.data(), pib.data(), c, nc.data(), wc.data());
 }
 
-template<class value_type, class size_type>
-inline void ttm_init(
-        size_type const q,
-        std::vector<value_type> & a,
-        std::vector<size_type> const& na,
-        std::vector<size_type> const& wa,
-        std::vector<size_type> const& pia)
+// Dense tensors: all shapes, layouts, contraction modes and layouts of B of one order against the naive reference
+template<class value_type, class execution_policy, class slicing_policy, class fusion_policy, unsigned rank, class ... extra_t>
+inline void check_tensor_times_matrix(const std::size_t init, const std::size_t steps, extra_t ... extra)
 {
-    assert(na.size() == wa .size());
-    assert(wa.size() == pia.size());
-
-    const size_type p  = na.size();
-    assert(p>=2);
-    assert(1<=q && q <= p);
-
-    const size_type qh = detail::inverse_mode(pia.begin(), pia.end(), q );
-    assert(1<=qh && qh <= p);
-
-    size_type k = 0ul;
-
-    ttm_init_recursive(p,qh,0ul,k,a,na,wa,pia);
-}
-
-
-
-/* \brief creates a reference value
- *
- *
- * \param a input cube
- * \param j relative memory index except iq*wq
- * \param q contraction mode
-*/
-template<class value_type>
-inline value_type refc(std::vector<value_type> const& a, std::size_t j, std::size_t jq) // unsigned q
-{
-    static auto sum = [](auto n) { return (n*(n+1))/2u; };
-    // j = i(1)*w(1) + ... + i(q-1)*w(q-1) + i(q+1)*w(q+1) + ... + i(p)*w(p)
-    return sum(a[jq]) - sum(a[j]-1.0);
-}
-
-
-template<class value_type, class size_type>
-inline bool
-ttm_check(
-        const unsigned r,    // 1<=r<=p, initially p
-        const unsigned q,    // 1<=q<=p
-        const unsigned qhat, // 1<=qh<=p
-        std::size_t ja,      // initially 0
-        std::size_t jc,      // initially 0
-        std::vector<value_type> const& a,
-        std::vector<size_type> const& na,
-        std::vector<size_type> const& wa,
-        std::vector<size_type> const& pia,
-        std::vector<value_type> const& c,
-        std::vector<size_type> const& nc,
-        std::vector<size_type> const& wc,
-        std::vector<size_type> const& pic)
-{
-
-
-    if(r>0){
-        if(r == qhat){
-            return ttm_check(r-1,q,qhat, ja,jc, a,na,wa,pia, c,nc,wc, pic);
-        }
-        else{
-            auto piar = pia[r-1]-1;
-            auto picr = pic[r-1]-1;
-            for(auto i = 0ul; i < nc[picr]; ++i, ja+=wa[piar], jc+=wc[picr])
-                if(!ttm_check(r-1,q,qhat, ja,jc, a,na,wa,pia, c,nc,wc,pic))
-                    return false;
-            return true;
-        }
-    }
-    else{
-        auto q1 = q-1;
-        auto jq = ja + (na[q1]-1)*wa[q1];
-        auto ref = refc(a,ja,jq);
-        for(auto i = 0ul; i < nc[q1]; ++i, jc+=wc[q1]){
-            testing::internal::FloatingPoint<value_type> lhs(c[jc]), rhs(ref);
-            if (!lhs.AlmostEquals(rhs)) {
-              return false;
-            }
-        }
-        return true;
-    }
-}
-
-
-// extra arguments are passed to detail::ttm after the order p, e.g. the number of loop threads
-template<class value_type, class size_type, class execution_policy, class slicing_policy, class fusion_policy, unsigned rank, class ... extra_t>
-inline void check_tensor_times_matrix(const size_type init, const size_type steps, extra_t ... extra)
-{
-
-    auto init_v  = std::vector<size_type>(rank,init );
-    auto steps_v = std::vector<size_type>(rank,steps);
-
-    auto shapes  = tlib::gtest::generate_shapes      <size_type,rank> (init_v,steps_v);
-    auto layouts = tlib::gtest::generate_permutations<size_type,rank> ();
-
-    auto ep = execution_policy();
-    auto sp = slicing_policy();
-    auto fp = fusion_policy();
-
-    auto cm = std::vector{1ul,2ul};
-    auto rm = std::vector{2ul,1ul};
-
-
+    auto const shapes  = gt::generate_shapes      <std::size_t,rank> (std::vector<std::size_t>(rank,init), std::vector<std::size_t>(rank,steps));
+    auto const layouts = gt::generate_permutations<std::size_t,rank> ();
 
     for(auto const& na : shapes)
     {
-
-        assert(detail::is_valid_shape(na.begin(), na.end()));
-
-        auto nna = std::accumulate(na.begin(),na.end(), 1ul, std::multiplies<size_type>());
-        auto a   = std::vector<value_type>(nna,value_type{});
-
-//        auto na0 = na[0];
-//        if(std::all_of(na.begin(),na.end(),[na0](auto n){ return n == na0; } ))
-//            continue;
-
+        auto const a = gt::random_values<value_type>(gt::product(na), 11u);
         for(auto const& pia : layouts)
         {
-            assert(detail::is_valid_layout(pia.begin(), pia.end()));
-
-            auto wa = detail::generate_strides (na ,pia );
-
-            assert(detail::is_valid_strides(pia.begin(), pia.end(),wa.begin()));
-
-//           std::cout <<"pia = [ "; std::copy(pia.begin(), pia.end(), std::ostream_iterator<value_type>(std::cout, " ")); std::cout <<"];" << std::endl;
-
-            for(auto q = 1ul; q <= rank; ++q)
+            auto const wa = detail::generate_strides(na, pia);
+            for(unsigned q = 1u; q <= rank; ++q)
             {
-//                 if(q != 2u)
-//                    continue;
+                auto const nb = gt::indices_t{na[q-1]*2u, na[q-1]};
+                auto nc = na;
+                nc[q-1] = nb[0];
+                auto const wc = detail::generate_strides(nc, pia);
 
-                ttm_init(q,a,na,wa,pia);
-
-                auto naq = na[q-1];
-
-                auto nb = std::vector{naq*2,naq}; // mxnq
-                auto b = std::vector(nb[0]*nb[1],value_type{1});
-
-
-                const size_type p  = na.size();
-
-                assert(1u < p);
-                assert(1u <= q && q <= p);
-
-                auto const nq = na.at(q-1);
-                auto const m  = nb.at(0);
-                assert(nb.at(1) == nq);
-
-
-                auto pic = pia; // detail::generate_output_layout(pia,q);
-                auto nc  = na; // detail::generate_output_shape (na ,q);
-                nc.at(q-1) = m;
-                auto wa  = detail::generate_strides(na,pia);
-                auto wc  = detail::generate_strides(nc,pic);
-                auto nnc = std::accumulate(nc.begin(),nc.end(), 1ul, std::multiplies<size_type>());
-                auto c = std::vector(nnc,value_type{});
-
-
-
-                auto qh = detail::inverse_mode(pia.begin(), pia.end(), q);
-
-
-                {
-                    if constexpr (sizeof...(extra) == 0)
-                        ttm(ep,sp,fp,
-                            q,p,
-                            a.data(), na.data(), wa.data(), pia.data(),
-                            b.data(), nb.data(), rm.data(),
-                            c.data(), nc.data(), wc.data());
-                    else
-                        detail::ttm(ep,sp,fp,
-                            unsigned(q),unsigned(p), extra...,
-                            a.data(), na.data(), wa.data(), pia.data(),
-                            b.data(), nb.data(), rm.data(),
-                            c.data(), nc.data(), wc.data());
-                        
-                    bool test = ttm_check(p,q,qh, 0u,0u,
-                                          a, na, wa, pia,
-                                          c, nc, wc, pic);
-                    EXPECT_TRUE(test);
+                for(auto const& pib : {gt::indices_t{2u,1u}, gt::indices_t{1u,2u}}){
+                    auto const b = gt::random_values<value_type>(gt::product(nb), 12u);
+                    auto want = std::vector<value_type>(gt::product(nc), value_type(-7));
+                    auto got  = want;
+                    gt::ttm_naive<value_type>(q, na, wa, a.data(), nb, pib, b, nc, wc, want.data());
+                    call_ttm<value_type, execution_policy, slicing_policy, fusion_policy>(q, rank, a.data(), na, wa, pia, b, nb, pib, got.data(), nc, wc, extra...);
+                    auto message = std::string{};
+                    EXPECT_TRUE(gt::close_to(got, want, message)) << message << ", q=" << q << ", B " << (pib[0]==1u ? "column" : "row") << "-major";
                 }
+            }
+        }
+    }
+}
 
+// Subtensors that are contiguous but cut: A and C are random blocks of larger tensors, so the strides keep the gaps.
+// The elements of the larger tensors outside the blocks must stay as they were.
+template<class value_type, class execution_policy, class slicing_policy, class fusion_policy, unsigned rank>
+inline void check_cut_subtensors(const std::size_t init, const std::size_t steps)
+{
+    auto const shapes  = gt::generate_shapes      <std::size_t,rank> (std::vector<std::size_t>(rank,init), std::vector<std::size_t>(rank,steps));
+    auto const layouts = gt::generate_permutations<std::size_t,rank> ();
+    auto gen = std::mt19937(5u);
+    auto extra = [&gen](std::size_t n){ return std::size_t(gen() % 3u) + (n > 0u ? 0u : 0u); };   // 0, 1 or 2 more elements
 
-                {
-                    if constexpr (sizeof...(extra) == 0)
-                        ttm(ep,sp,fp,
-                            q,p,
-                            a.data(), na.data(), wa.data(), pia.data(),
-                            b.data(), nb.data(), cm.data(),
-                            c.data(), nc.data(), wc.data());
-                    else
-                        detail::ttm(ep,sp,fp,
-                            unsigned(q),unsigned(p), extra...,
-                            a.data(), na.data(), wa.data(), pia.data(),
-                            b.data(), nb.data(), cm.data(),
-                            c.data(), nc.data(), wc.data());
-                        
-                    bool test = ttm_check(p,q,qh, 0u,0u,
-                                          a, na, wa, pia,
-                                          c, nc, wc, pic);
-                    EXPECT_TRUE(test);
-                }
+    for(auto const& na : shapes)
+    for(auto const& pia : layouts)
+    for(unsigned q = 1u; q <= rank; ++q)
+    for(auto trial = 0u; trial < 2u; ++trial)
+    {
+        auto const nb = gt::indices_t{na[q-1]*2u + 1u, na[q-1]};
+        auto nc = na;
+        nc[q-1] = nb[0];
 
-//                auto A = tlib::gtest::tensor(na,a,pia);
-//                auto B = tlib::gtest::matrix(nb,b,rm);
-//                auto C = tlib::gtest::tensor(nc,c,pic);
+        // the blocks sit inside larger tensors, offset and larger extents give the gaps
+        auto big_a = na, big_c = nc, off_a = gt::indices_t(rank), off_c = gt::indices_t(rank);
+        for(unsigned r = 0u; r < rank; ++r){
+            auto const ea = extra(na[r]), ec = extra(nc[r]);
+            big_a[r] += ea;  off_a[r] = ea == 0u ? 0u : std::size_t(gen() % (ea+1u));
+            big_c[r] += ec;  off_c[r] = ec == 0u ? 0u : std::size_t(gen() % (ec+1u));
+        }
+        auto const wa = detail::generate_strides(big_a, pia);
+        auto const wc = detail::generate_strides(big_c, pia);
+        auto start_a = std::size_t{0}, start_c = std::size_t{0};
+        for(unsigned r = 0u; r < rank; ++r){
+            start_a += off_a[r]*wa[r];
+            start_c += off_c[r]*wc[r];
+        }
+        ASSERT_TRUE(detail::is_valid_subtensor_strides(pia.data(), na.data(), wa.data(), rank));
 
-//                std::cout << "q=" << q << ", qh=" << qh << std::endl;
-//                std::cout << "na = [ "; std::copy(na.begin(), na.end(), std::ostream_iterator<value_type>(std::cout, " ")); std::cout <<"];" << std::endl;
-//                std::cout << "nc = [ "; std::copy(nc.begin(), nc.end(), std::ostream_iterator<value_type>(std::cout, " ")); std::cout <<"];" << std::endl;
-//                std::cout << "wa = [ "; std::copy(wa.begin(), wa.end(), std::ostream_iterator<value_type>(std::cout, " ")); std::cout <<"];" << std::endl;
-//                std::cout << "wc = [ "; std::copy(wc.begin(), wc.end(), std::ostream_iterator<value_type>(std::cout, " ")); std::cout <<"];" << std::endl;
-//                std::cout << "A = " << A << std::endl;
-//                std::cout << "B = " << B << std::endl;
-//                std::cout << "C = " << C << std::endl;
-
-            } // 1<=q<=p
-            // break;
-        } // layouts
-         // break;
-    } // shapes
+        auto const a = gt::random_values<value_type>(gt::product(big_a), 21u);
+        for(auto const& pib : {gt::indices_t{2u,1u}, gt::indices_t{1u,2u}}){
+            auto const b = gt::random_values<value_type>(gt::product(nb), 22u);
+            auto want = std::vector<value_type>(gt::product(big_c), value_type(-7));
+            auto got  = want;
+            gt::ttm_naive<value_type>(q, na, wa, a.data()+start_a, nb, pib, b, nc, wc, want.data()+start_c);
+            if constexpr (std::is_same_v<execution_policy, parallel_policy::batched_gemm_t>){
+                EXPECT_THROW((call_ttm<value_type, execution_policy, slicing_policy, fusion_policy>(q, rank, a.data()+start_a, na, wa, pia, b, nb, pib, got.data()+start_c, nc, wc)), std::runtime_error)
+                    << "a subtensor with gaps must be refused by batched_gemm";
+                continue;
+            }
+            auto const dense = detail::is_dense_strides(pia.data(), na.data(), wa.data(), rank) && detail::is_dense_strides(pia.data(), nc.data(), wc.data(), rank);
+            (void)dense;
+            call_ttm<value_type, execution_policy, slicing_policy, fusion_policy>(q, rank, a.data()+start_a, na, wa, pia, b, nb, pib, got.data()+start_c, nc, wc);
+            auto message = std::string{};
+            EXPECT_TRUE(gt::close_to(got, want, message)) << message << ", q=" << q << ", B " << (pib[0]==1u ? "column" : "row") << "-major";
+        }
+    }
 }
 
 
-// runs every valid number of fused modes with every configuration through plan and execute and checks C against the reference
-template<class value_type, class size_type, unsigned rank>
-inline void check_fused_modes(const size_type init, const size_type steps)
+// runs every valid number of fused modes with every configuration through plan and execute and checks C against the reference,
+// for dense tensors and for cut subtensors
+template<class value_type, unsigned rank>
+inline void check_fused_modes(const std::size_t init, const std::size_t steps, bool cut)
 {
-    auto const shapes  = tlib::gtest::generate_shapes      <size_type,rank> (std::vector<size_type>(rank,init),std::vector<size_type>(rank,steps));
-    auto const layouts = tlib::gtest::generate_permutations<size_type,rank> ();
+    auto const shapes  = gt::generate_shapes      <std::size_t,rank> (std::vector<std::size_t>(rank,init),std::vector<std::size_t>(rank,steps));
+    auto const layouts = gt::generate_permutations<std::size_t,rank> ();
     auto const cores   = detail::cores;
 
     auto configs = std::vector<detail::config>{
@@ -302,27 +170,34 @@ inline void check_fused_modes(const size_type init, const size_type steps)
         configs.push_back({cores/4u, 2u, detail::schedule::loop, true, detail::placement::compact});
 
     for(auto const& na : shapes){
-        auto a = std::vector<value_type>(std::accumulate(na.begin(),na.end(), 1ul, std::multiplies<size_type>()));
         for(auto const& pia : layouts){
-            auto const wa = detail::generate_strides(na,pia);
-            for(auto q = 1ul; q <= rank; ++q){
-                ttm_init(q,a,na,wa,pia);
-                auto const nb = std::vector{na[q-1]*2,na[q-1]};
-                auto const b  = std::vector(nb[0]*nb[1],value_type{1});
+            // the cut variant sits in tensors with one more element in every mode, its offset is 0 to keep the code short
+            auto big_a = na;
+            if(cut) for(auto& n : big_a) n += 1u;
+            auto const wa = detail::generate_strides(cut ? big_a : na, pia);
+            auto const a = gt::random_values<value_type>(gt::product(cut ? big_a : na), 31u);
+            for(unsigned q = 1u; q <= rank; ++q){
+                auto const nb = gt::indices_t{na[q-1]*2u, na[q-1]};
                 auto nc = na;
                 nc[q-1] = nb[0];
-                auto const wc = detail::generate_strides(nc,pia);
+                auto big_c = nc;
+                if(cut) for(auto& n : big_c) n += 1u;
+                auto const wc = detail::generate_strides(cut ? big_c : nc, pia);
                 auto const qh = detail::inverse_mode(pia.begin(), pia.end(), q);
-                auto const max_fused = detail::is_case<8>(rank,q,pia.data()) ? qh-1 : 1u;
+                auto const max_fused = qh > 1u ? qh-1 : 1u;
 
-                for(auto const& pib : {std::vector{1ul,2ul}, std::vector{2ul,1ul}})
+                for(auto const& pib : {gt::indices_t{1u,2u}, gt::indices_t{2u,1u}})
                 for(auto fused = 1u; fused <= max_fused; ++fused)
                 for(auto const& cf : configs){
-                    auto c = std::vector<value_type>(std::accumulate(nc.begin(),nc.end(), 1ul, std::multiplies<size_type>()));
-                    auto const pl = detail::plan(fused, unsigned(q), rank, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
-                    detail::execute(pl, cf, a.data(), b.data(), c.data());
-                    EXPECT_TRUE(ttm_check(rank,q,qh, 0u,0u, a, na, wa, pia, c, nc, wc, pia))
-                        << "q=" << q << " fused=" << fused << " loop=" << cf.loop_threads << " blas=" << cf.blas_threads;
+                    auto const b = gt::random_values<value_type>(gt::product(nb), 32u);
+                    auto want = std::vector<value_type>(gt::product(cut ? big_c : nc), value_type(-7));
+                    auto got  = want;
+                    gt::ttm_naive<value_type>(q, na, wa, a.data(), nb, pib, b, nc, wc, want.data());
+                    auto const pl = detail::plan(fused, q, rank, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+                    detail::execute(pl, cf, a.data(), b.data(), got.data());
+                    auto message = std::string{};
+                    EXPECT_TRUE(gt::close_to(got, want, message)) << message
+                        << ", q=" << q << " fused=" << fused << " loop=" << cf.loop_threads << " blas=" << cf.blas_threads << (cut ? " cut" : " dense");
                 }
             }
         }
@@ -331,9 +206,16 @@ inline void check_fused_modes(const size_type init, const size_type steps)
 
 TEST(TensorTimesMatrix, EveryNumberOfFusedModes)
 {
-    check_fused_modes<double,std::size_t,3u>(2u,3);
-    check_fused_modes<double,std::size_t,4u>(2u,2);
-    check_fused_modes<double,std::size_t,5u>(2u,1);
+    check_fused_modes<double,3u>(2u,3,false);
+    check_fused_modes<double,4u>(2u,2,false);
+    check_fused_modes<double,5u>(2u,1,false);
+}
+
+TEST(TensorTimesMatrix, EveryNumberOfFusedModesOfCutSubtensors)
+{
+    check_fused_modes<double,3u>(2u,3,true);
+    check_fused_modes<double,4u>(2u,2,true);
+    check_fused_modes<float,5u>(2u,1,true);
 }
 
 TEST(TensorTimesMatrix, FusedModesGiveCallsAndRows)
@@ -367,12 +249,13 @@ TEST(TensorTimesMatrix, SplitBeyondCoresThrows)
 }
 
 
+
 // splits the one gemm of cases 6 and 7 into chunks with every configuration and checks C against the reference
-template<class value_type, class size_type, unsigned rank>
-inline void check_chunks(const size_type init, const size_type steps)
+template<class value_type, unsigned rank>
+inline void check_chunks(const std::size_t init, const std::size_t steps)
 {
-    auto const shapes  = tlib::gtest::generate_shapes      <size_type,rank> (std::vector<size_type>(rank,init),std::vector<size_type>(rank,steps));
-    auto const layouts = tlib::gtest::generate_permutations<size_type,rank> ();
+    auto const shapes  = gt::generate_shapes      <std::size_t,rank> (std::vector<std::size_t>(rank,init),std::vector<std::size_t>(rank,steps));
+    auto const layouts = gt::generate_permutations<std::size_t,rank> ();
     auto const cores   = detail::cores;
 
     auto configs = std::vector<detail::config>{
@@ -390,31 +273,32 @@ inline void check_chunks(const size_type init, const size_type steps)
         configs.push_back({cores/4u, 2u, detail::schedule::loop, true, detail::placement::compact});
 
     for(auto const& na : shapes){
-        auto a = std::vector<value_type>(std::accumulate(na.begin(),na.end(), 1ul, std::multiplies<size_type>()));
+        auto const a = gt::random_values<value_type>(gt::product(na), 41u);
         for(auto const& pia : layouts){
             auto const wa = detail::generate_strides(na,pia);
-            for(auto q = 1ul; q <= rank; ++q){
+            for(unsigned q = 1u; q <= rank; ++q){
                 if(!detail::is_case<6>(rank,q,pia.data()) && !detail::is_case<7>(rank,q,pia.data()))
                     continue;
-                ttm_init(q,a,na,wa,pia);
-                auto const nb = std::vector{na[q-1]*2,na[q-1]};
-                auto const b  = std::vector(nb[0]*nb[1],value_type{1});
+                auto const nb = gt::indices_t{na[q-1]*2u, na[q-1]};
                 auto nc = na;
                 nc[q-1] = nb[0];
                 auto const wc = detail::generate_strides(nc,pia);
-                auto const qh = detail::inverse_mode(pia.begin(), pia.end(), q);
                 auto const nn = unsigned(a.size() / na[q-1]);
 
-                for(auto const& pib : {std::vector{1ul,2ul}, std::vector{2ul,1ul}})
+                for(auto const& pib : {gt::indices_t{1u,2u}, gt::indices_t{2u,1u}})
                 for(auto chunks : {1u, 2u, 3u, nn})
                 for(auto const& cf : configs){
                     if(chunks > nn) continue;
-                    auto c = std::vector<value_type>(std::accumulate(nc.begin(),nc.end(), 1ul, std::multiplies<size_type>()));
-                    auto const pl = detail::plan(detail::plan::slices, unsigned(q), rank, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data(), chunks);
+                    auto const b = gt::random_values<value_type>(gt::product(nb), 42u);
+                    auto want = std::vector<value_type>(gt::product(nc), value_type(-7));
+                    auto got  = want;
+                    gt::ttm_naive<value_type>(q, na, wa, a.data(), nb, pib, b, nc, wc, want.data());
+                    auto const pl = detail::plan(detail::plan::slices, q, rank, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data(), chunks);
                     EXPECT_EQ(pl.calls(), chunks);
-                    detail::execute(pl, cf, a.data(), b.data(), c.data());
-                    EXPECT_TRUE(ttm_check(rank,q,qh, 0u,0u, a, na, wa, pia, c, nc, wc, pia))
-                        << "q=" << q << " chunks=" << chunks << " loop=" << cf.loop_threads << " blas=" << cf.blas_threads;
+                    detail::execute(pl, cf, a.data(), b.data(), got.data());
+                    auto message = std::string{};
+                    EXPECT_TRUE(gt::close_to(got, want, message)) << message
+                        << ", q=" << q << " chunks=" << chunks << " loop=" << cf.loop_threads << " blas=" << cf.blas_threads;
                 }
             }
         }
@@ -423,8 +307,8 @@ inline void check_chunks(const size_type init, const size_type steps)
 
 TEST(TensorTimesMatrix, ChunksOfCases6And7)
 {
-    check_chunks<double,std::size_t,3u>(2u,3);
-    check_chunks<double,std::size_t,4u>(2u,2);
+    check_chunks<double,3u>(2u,3);
+    check_chunks<float,4u>(2u,2);
 }
 
 TEST(TensorTimesMatrix, InvalidChunksThrow)
@@ -445,246 +329,198 @@ TEST(TensorTimesMatrix, InvalidChunksThrow)
 }
 
 
-TEST(TensorTimesMatrix, SequentialSliceNoFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::sequential_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::none_t;
 
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,slicing_policy,fp,5u>(2u,3);
+// One typed suite for the public policies: dense tensors of the orders 1 to 4 in double and float,
+// and subtensors that are contiguous but cut.
+template<class parallel_t, class slicing_t, class fusion_t>
+struct policies { using parallel = parallel_t; using slicing = slicing_t; using fusion = fusion_t; };
+
+namespace pp = parallel_policy;
+namespace sl = slicing_policy;
+namespace fu = fusion_policy;
+
+using policy_sets = ::testing::Types<
+    policies<pp::sequential_t,         sl::slice_t,     fu::none_t>,
+    policies<pp::sequential_t,         sl::subtensor_t, fu::none_t>,
+    policies<pp::parallel_blas_t,      sl::slice_t,     fu::none_t>,
+    policies<pp::parallel_blas_t,      sl::subtensor_t, fu::none_t>,
+    policies<pp::parallel_taskloop_t,  sl::slice_t,     fu::none_t>,
+    policies<pp::parallel_taskloop_t,  sl::subtensor_t, fu::none_t>,
+    policies<pp::parallel_task_t,      sl::slice_t,     fu::none_t>,
+    policies<pp::parallel_task_t,      sl::subtensor_t, fu::none_t>,
+    policies<pp::parallel_loop_t,      sl::slice_t,     fu::outer_t>,
+    policies<pp::parallel_loop_t,      sl::slice_t,     fu::all_t>,
+    policies<pp::parallel_loop_t,      sl::subtensor_t, fu::all_t>,
+    policies<pp::parallel_loop_blas_t, sl::slice_t,     fu::all_t>,
+    policies<pp::parallel_loop_blas_t, sl::subtensor_t, fu::all_t>,
+    policies<pp::combined_t,           sl::combined_t,  fu::all_t>,
+    policies<pp::batched_gemm_t,       sl::subtensor_t, fu::all_t>
+>;
+
+template<class set>
+class TensorTimesMatrixPolicies : public ::testing::Test {};
+TYPED_TEST_SUITE(TensorTimesMatrixPolicies, policy_sets);
+
+template<class set, class value_type>
+inline void check_policy_set()
+{
+    using ep = typename set::parallel;
+    using sp = typename set::slicing;
+    using fp = typename set::fusion;
+    check_tensor_times_matrix<value_type,ep,sp,fp,1u>(2u,3);
+    check_tensor_times_matrix<value_type,ep,sp,fp,2u>(2u,3);
+    check_tensor_times_matrix<value_type,ep,sp,fp,3u>(2u,3);
+    check_tensor_times_matrix<value_type,ep,sp,fp,4u>(2u,3);
+}
+
+TYPED_TEST(TensorTimesMatrixPolicies, DenseDouble)
+{
+#if !defined USE_MKL
+    if constexpr (std::is_same_v<typename TypeParam::parallel, pp::batched_gemm_t>)
+        GTEST_SKIP() << "batched_gemm of case 8 needs MKL";
+#endif
+    check_policy_set<TypeParam,double>();
+}
+
+TYPED_TEST(TensorTimesMatrixPolicies, DenseFloat)
+{
+#if !defined USE_MKL
+    if constexpr (std::is_same_v<typename TypeParam::parallel, pp::batched_gemm_t>)
+        GTEST_SKIP() << "batched_gemm of case 8 needs MKL";
+#endif
+    check_policy_set<TypeParam,float>();
+}
+
+TYPED_TEST(TensorTimesMatrixPolicies, CutSubtensors)
+{
+    using ep = typename TypeParam::parallel;
+    using sp = typename TypeParam::slicing;
+    using fp = typename TypeParam::fusion;
+    check_cut_subtensors<double,ep,sp,fp,1u>(2u,2);
+    check_cut_subtensors<double,ep,sp,fp,2u>(2u,3);
+    check_cut_subtensors<double,ep,sp,fp,3u>(2u,2);
+    check_cut_subtensors<float ,ep,sp,fp,4u>(2u,2);
 }
 
 
-TEST(TensorTimesMatrix, ParallelGemmSliceNoFusion)
+TYPED_TEST(TensorTimesMatrixPolicies, ThreadSplitsOfLoopBlas)
 {
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_blas_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
+    if constexpr (std::is_same_v<typename TypeParam::parallel, pp::parallel_loop_blas_t>){
+        using sp = typename TypeParam::slicing;
+        using fp = typename TypeParam::fusion;
+        // small shapes keep the test cheap; 0 picks the split automatically, 2*cores is clamped
+        for(auto loop_threads : {0u, 1u, 2u, 2u*detail::cores}){
+            check_tensor_times_matrix<double,pp::parallel_loop_blas_t,sp,fp,3u>(2u,2, loop_threads);
+            check_tensor_times_matrix<float ,pp::parallel_loop_blas_t,sp,fp,4u>(2u,2, loop_threads);
+        }
+    }
 }
 
-TEST(TensorTimesMatrix, ParallelTaskLoopSliceNoFusion)
+// Case 8 without MKL fails instead of leaving C as it was
+#ifndef USE_MKL
+TEST(TensorTimesMatrix, BatchedGemmOfCase8NeedsMkl)
 {
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_taskloop_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-}
-
-TEST(TensorTimesMatrix, ParallelTaskSliceNoFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_task_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-}
-
-
-
-TEST(TensorTimesMatrix, ParallelGemmSubtensorNoFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_blas_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-TEST(TensorTimesMatrix, ParallelLoopSliceOuterFusion)
-{
-
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::outer_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-
-TEST(TensorTimesMatrix, ParallelLoopSliceAllFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::all_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-
-TEST(TensorTimesMatrix, ParallelLoopParallelGemmSliceAllFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_blas_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::all_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-
-
-
-TEST(TensorTimesMatrix, SequentialSubtensorNoFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::sequential_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-
-TEST(TensorTimesMatrix, ParallelTaskLoopSubtensorNone)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_taskloop_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-TEST(TensorTimesMatrix, ParallelTaskSubtensorNone)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_task_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::none_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-TEST(TensorTimesMatrix, ParallelLoopSubtensorOuterFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::all_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-TEST(TensorTimesMatrix, ParallelLoopParallelGemmSubtensorOuterFusion)
-{
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_blas_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::all_t;
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-}
-
-
-#ifdef USE_MKLBLAS
-TEST(TensorTimesMatrix, BatchedGemmSubtensorOuterFusion)
-{
-
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::batched_gemm_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::all_t;
-
-
-    check_tensor_times_matrix<vt,st,ep,sp,fp,2u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,3);
-    check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,3);
-//    check_tensor_times_matrix<vt,st,ep,sp,fp,5u>(2u,3);
-
+    auto const na = gt::indices_t{2u,3u,4u}, pia = gt::indices_t{1u,2u,3u}, nb = gt::indices_t{5u,3u}, pib = gt::indices_t{1u,2u}, nc = gt::indices_t{2u,5u,4u};
+    auto const wa = detail::generate_strides(na,pia), wc = detail::generate_strides(nc,pia);
+    auto const a = gt::random_values<double>(24u, 1u), b = gt::random_values<double>(15u, 2u);
+    auto c = std::vector<double>(40u);
+    EXPECT_THROW(ttm(parallel_policy::batched_gemm, slicing_policy::subtensor, fusion_policy::all, 2u, 3u,
+                     a.data(), na.data(), wa.data(), pia.data(), b.data(), nb.data(), pib.data(), c.data(), nc.data(), wc.data()), std::runtime_error);
 }
 #endif
 
-
-TEST(TensorTimesMatrix, ParallelLoopParallelGemmSliceAllFusionThreadSplits)
+// Every stride layout that is not contiguous-but-cut is refused with an exception, none computes a wrong C
+TEST(TensorTimesMatrix, InvalidStridesThrow)
 {
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_blas_t;
-    using sp = slicing_policy::slice_t;
-    using fp = fusion_policy::all_t;
+    using indices = gt::indices_t;
+    auto const na = indices{4u,3u,5u}, pia = indices{1u,2u,3u}, nb = indices{6u,3u}, pib = indices{1u,2u}, nc = indices{4u,6u,5u};
+    auto const wa = detail::generate_strides(na,pia), wc = detail::generate_strides(nc,pia);
+    auto const a = std::vector<double>(4u*3u*5u*4u, 1.0), b = std::vector<double>(18u, 1.0);
+    auto c = std::vector<double>(4u*6u*5u*4u);
+    auto const run = [&](indices const& w1, indices const& w2, indices const& n1, indices const& n2, indices const& p1, indices const& pb, double const* pa, double const* pbm, double* pc){
+        ttm(parallel_policy::sequential, slicing_policy::slice, fusion_policy::none, 2u, 3u,
+            pa, n1.data(), w1.data(), p1.data(), pbm, nb.data(), pb.data(), pc, n2.data(), w2.data());
+    };
+    EXPECT_NO_THROW(run(wa, wc, na, nc, pia, pib, a.data(), b.data(), c.data()));
 
-    // small shapes keep the test cheap; 0 picks the split automatically, 2*cores is clamped
-    for(auto loop_threads : {0u, 1u, 2u, 2u*detail::cores}){
-        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, loop_threads);
-        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, loop_threads);
-    }
+    // a step in the innermost mode
+    EXPECT_THROW(run(indices{2u,4u,12u}, wc, na, nc, pia, pib, a.data(), b.data(), c.data()), std::runtime_error);
+    // a stride that overlaps the previous mode
+    EXPECT_THROW(run(indices{1u,3u,12u}, wc, na, nc, pia, pib, a.data(), b.data(), c.data()), std::runtime_error);
+    // a negative stride wraps to a huge unsigned value
+    EXPECT_THROW(run(indices{1u,std::size_t(-4),12u}, wc, na, nc, pia, pib, a.data(), b.data(), c.data()), std::runtime_error);
+    // the same for C
+    EXPECT_THROW(run(wa, indices{2u,8u,48u}, na, nc, pia, pib, a.data(), b.data(), c.data()), std::runtime_error);
+    // pib is null, a pointer is null, nc differs from na in a mode that is not q
+    EXPECT_THROW(ttm(parallel_policy::sequential, slicing_policy::slice, fusion_policy::none, 2u, 3u,
+                     a.data(), na.data(), wa.data(), pia.data(), b.data(), nb.data(), static_cast<std::size_t const*>(nullptr), c.data(), nc.data(), wc.data()), std::runtime_error);
+    EXPECT_THROW(run(wa, wc, na, indices{4u,6u,4u}, pia, pib, a.data(), b.data(), c.data()), std::runtime_error);
+    EXPECT_THROW(run(wa, wc, na, nc, pia, pib, a.data(), nullptr, c.data()), std::runtime_error);
 }
 
-
-TEST(TensorTimesMatrix, ParallelLoopParallelGemmSubtensorAllFusionThreadSplits)
+// The case checks of the plan
+TEST(TensorTimesMatrix, PlanOfCutSubtensorsLoopsOverTheGaps)
 {
-    using vt = double;
-    using st = std::size_t;
-    using ep = parallel_policy::parallel_loop_blas_t;
-    using sp = slicing_policy::subtensor_t;
-    using fp = fusion_policy::all_t;
-
-    for(auto loop_threads : {0u, 1u, 2u, 2u*detail::cores}){
-        check_tensor_times_matrix<vt,st,ep,sp,fp,3u>(2u,2, loop_threads);
-        check_tensor_times_matrix<vt,st,ep,sp,fp,4u>(2u,2, loop_threads);
-    }
+    // A cut out of (6,5,7) with extents (4,3,5): the first mode has a gap to the second, so no mode fuses
+    using indices = gt::indices_t;
+    auto const na = indices{4u,3u,5u}, pia = indices{1u,2u,3u}, nb = indices{2u,3u}, pib = indices{1u,2u}, nc = indices{4u,2u,5u};
+    auto const wa = detail::generate_strides(indices{6u,5u,7u}, pia), wc = detail::generate_strides(indices{6u,5u,7u}, pia);
+    auto const pl = detail::plan(0u, 2u, 3u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data());
+    EXPECT_EQ(pl.rows(), 4u);
+    EXPECT_EQ(pl.calls(), 5u);     // the loop over mode 3, mode 1 is the only row mode
+    EXPECT_FALSE(pl.single());
+    EXPECT_THROW(detail::plan(0u, 2u, 3u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data(), 2u), std::runtime_error);
 }
 
+// A BLAS dimension above the int range is refused instead of wrapping around
+TEST(TensorTimesMatrix, DimensionsAboveIntThrow)
+{
+    using indices = gt::indices_t;
+    auto const huge = std::size_t(1) << 31;
+    auto const na = indices{huge,3u}, pia = indices{1u,2u}, nb = indices{2u,3u}, pib = indices{1u,2u}, nc = indices{huge,2u};
+    auto const wa = indices{1u,huge}, wc = indices{1u,huge};
+    EXPECT_THROW(detail::plan(0u, 2u, 2u, na.data(), wa.data(), pia.data(), nb.data(), pib.data(), nc.data(), wc.data()), std::runtime_error);
+}
+
+// The speed test compares the median time of ttm with the median time of one plain gemm of the same m, n and k.
+// It runs only where TTM_SPEED_TEST is set, a loaded or small machine would make the ratio meaningless.
+// TTM_SPEED_RATIO (default 1.3) is the largest accepted ratio of the two medians.
+TEST(TensorTimesMatrix, SpeedAgainstOneGemm)
+{
+    if(!std::getenv("TTM_SPEED_TEST"))
+        GTEST_SKIP() << "set TTM_SPEED_TEST=1 on a quiet machine to run the speed test";
+    auto const ratio_limit = std::getenv("TTM_SPEED_RATIO") ? std::atof(std::getenv("TTM_SPEED_RATIO")) : 1.3;
+
+    // first-order layout and q = 1 is case 6, one gemm C(m,nn) = B(m,nq) A(nq,nn) with nn = n2*n3
+    auto const nq = std::size_t(256), n2 = std::size_t(256), n3 = std::size_t(64), m = std::size_t(256);
+    auto const na = gt::indices_t{nq,n2,n3}, pia = gt::indices_t{1u,2u,3u}, nb = gt::indices_t{m,nq}, pib = gt::indices_t{1u,2u}, nc = gt::indices_t{m,n2,n3};
+    auto const wa = detail::generate_strides(na,pia), wc = detail::generate_strides(nc,pia);
+    auto const a = gt::random_values<double>(gt::product(na), 1u), b = gt::random_values<double>(gt::product(nb), 2u);
+    auto c = std::vector<double>(gt::product(nc));
+
+    using clock = std::chrono::steady_clock;
+    auto const median = [](auto&& call){
+        for(int i = 0; i < 3; ++i) call();   // warm up
+        auto t = std::vector<double>(11u);
+        for(auto& x : t){
+            auto const t0 = clock::now();
+            call();
+            x = std::chrono::duration<double>(clock::now() - t0).count();
+        }
+        std::sort(t.begin(), t.end());
+        return t[t.size()/2];
+    };
+
+    auto const t_gemm = median([&]{
+        detail::set_blas_threads_max();
+        detail::gemm_col::run<double>(b.data(), a.data(), c.data(), m, n2*n3, nq, m, nq, m);
+    });
+    auto const t_ttm = median([&]{
+        ttm(parallel_policy::parallel_blas, slicing_policy::subtensor, fusion_policy::none, 1u, 3u,
+            a.data(), na.data(), wa.data(), pia.data(), b.data(), nb.data(), pib.data(), c.data(), nc.data(), wc.data());
+    });
+    EXPECT_LE(t_ttm/t_gemm, ratio_limit) << "median ttm " << t_ttm << " s, median gemm " << t_gemm << " s";
+}
 
 TEST(SplitThreads, ProductNeverExceedsCores)
 {

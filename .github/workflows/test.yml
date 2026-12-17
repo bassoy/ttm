@@ -28,26 +28,31 @@ jobs:
         make -j
         sudo make install
       
-    - name: Git Clone TTM Repo
-      run: |
-        cd ${GITHUB_WORKSPACE}
-        git clone https://github.com/bassoy/ttm.git
-
+    # the workspace holds the pushed commit, so the tests build what was pushed and not the upstream default branch
     - name: Build and Run Tests (Intel MKL)
       run: |
-        cd ttm/test
-        make clean && make -j BLAS_FLAG=MKL
+        cd ${GITHUB_WORKSPACE}/test
+        make clean && make -j BLAS_FLAG=MKL GTEST_DIR=/usr/local GTEST_LIB="-L/usr/local/lib -lgtest"
         ./bin/main
 
     - name: Build and Run Tests (OpenBLAS)
       run: |
-        cd ttm/test
-        make clean && make -j BLAS_FLAG=OPENBLAS
+        cd ${GITHUB_WORKSPACE}/test
+        make clean && make -j BLAS_FLAG=OPENBLAS BLAS_DIR=/usr BLAS_INC= BLAS_LIB=-lopenblas GTEST_DIR=/usr/local GTEST_LIB="-L/usr/local/lib -lgtest"
         ./bin/main
-        
+
+    - name: Install BLIS
+      run: sudo apt install -y libblis-dev
+
+    - name: Build and Run Tests (BLIS)
+      run: |
+        cd ${GITHUB_WORKSPACE}/test
+        make clean && make -j BLAS_FLAG=BLIS BLAS_INC=-I/usr/include/blis BLAS_LIB="-lblis-openmp -lm -fopenmp" GTEST_DIR=/usr/local GTEST_LIB="-L/usr/local/lib -lgtest"
+        ./bin/main
+
     - name: Build and Run Python Wrapper Tests (OpenBLAS)
       run: |
-        cd ttm/ttmpy
+        cd ${GITHUB_WORKSPACE}/ttmpy
         virtualenv ~/env-ttm
         source ~/env-ttm/bin/activate
         pip install -e .
