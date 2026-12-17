@@ -88,6 +88,37 @@ class TestTTMs(unittest.TestCase):
       self.assertTrue(np.all(C==D)) 
 
     
+
+class TestTTMViews(unittest.TestCase):
+
+  def setUp(self):
+    self.full = np.random.default_rng(1).random((5, 6, 7))
+    self.b    = [np.random.default_rng(2).random((4, n)) for n in (3, 4, 5)]
+
+  def test_cut_views_without_copy(self):
+    # contiguous in the last axis and cut in the others
+    for view in (self.full[:3, :4, :], self.full[1:4, 2:6, :5], self.full[:, :, :5]):
+      for q in (1, 2, 3):
+        b = np.random.default_rng(q).random((4, view.shape[q-1]))
+        subs = ["ijk,xi->xjk", "ijk,xj->ixk", "ijk,xk->ijx"][q-1]
+        self.assertTrue(np.allclose(tp.ttm(q, view, b), np.einsum(subs, view, b)))
+
+  def test_step_in_last_axis_is_refused(self):
+    view = self.full[:, :, ::2]
+    with self.assertRaises(ValueError):
+      tp.ttm(1, view, np.ones((2, view.shape[0])))
+
+  def test_negative_strides_are_refused(self):
+    view = self.full[::-1]
+    with self.assertRaises(ValueError):
+      tp.ttm(2, view, np.ones((2, view.shape[1])))
+
+  def test_non_contiguous_b_is_refused(self):
+    b = np.ones((4, 10))[:, ::2]
+    with self.assertRaises(ValueError):
+      tp.ttm(1, self.full, b[:, :5])
+
+
 if __name__ == '__main__':
     unittest.main()
     

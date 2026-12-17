@@ -39,9 +39,15 @@ ttm(std::size_t const contraction_mode,
 
   auto const*const aptr = static_cast<T const*const>(ainfo.ptr);    // extract data an shape of input array  
   auto na = std::vector<std::size_t>(ainfo.shape  .begin(), ainfo.shape  .end());
-  auto wa = std::vector<std::size_t>(ainfo.strides.begin(), ainfo.strides.end());
-  std::for_each(wa.begin(), wa.end(), [sizeofT](auto& w){w/=sizeofT;});
-
+  // The strides of a numpy view go through to ttm in elements. A view that is contiguous but cut, e.g. A[:2,:3,:], needs
+  // no copy. Steps, reversed axes and views with unaligned strides are refused, never copied.
+  auto wa = std::vector<std::size_t>(p);
+  for(auto r = 0ul; r < p; ++r){
+    auto const w = ainfo.strides[r];
+    if(w <= 0 || w % py::ssize_t(sizeofT) != 0)
+      throw std::invalid_argument("Error calling ttmpy::ttm: the first input must not have negative, zero or unaligned strides, pass a contiguous array or a contiguous slice of one.");
+    wa[r] = std::size_t(w) / sizeofT;
+  }
   auto pia = tlib::ttm::detail::generate_k_order_layout(p, p);
   auto pib = tlib::ttm::detail::generate_k_order_layout(2ul, 2ul);
   
@@ -50,7 +56,9 @@ ttm(std::size_t const contraction_mode,
   auto const nb  = std::vector<std::size_t>(binfo.shape.begin(), binfo.shape.end());
   auto const pb  = binfo.ndim;  
   if(pb!=2)
-    throw std::invalid_argument("Error calling ttmpy::ttm: second input should be a mtrix with order equal to 2.");
+    throw std::invalid_argument("Error calling ttmpy::ttm: second input should be a matrix with order equal to 2.");
+  if(!(b.flags() & py::array::c_style))
+    throw std::invalid_argument("Error calling ttmpy::ttm: the second input must be a C-contiguous matrix, it is not copied.");
 
       auto nc  = na; // tlib::detail::generate_output_shape (na ,q);
       nc[q-1] = nb[0];
@@ -65,6 +73,10 @@ ttm(std::size_t const contraction_mode,
       auto const& cinfo = c.request(); // request a buffer descriptor from Python of type py::buffer_info
       auto* cptr        = static_cast<T*>(cinfo.ptr);    // extract data an shape of input array  
   // auto nnc          = std::size_t(cinfo.size);
+
+      // the numpy layout is row-major, so the layout of A is (p,...,1) and its first mode is the last axis
+      if(!tlib::ttm::detail::is_valid_subtensor_strides(pia.data(), na.data(), wa.data(), p))
+        throw std::invalid_argument("Error calling ttmpy::ttm: the first input must be contiguous in its last axis with strides that do not overlap, so a step such as A[:,:,::2] is refused and not copied.");
 
       tlib::ttm::ttm<T>(tlib::ttm::parallel_policy::combined, tlib::ttm::slicing_policy::combined, tlib::ttm::fusion_policy::all, 
                         q, p, 
