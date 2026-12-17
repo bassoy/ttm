@@ -42,12 +42,13 @@ jobs:
         ./bin/main
 
     - name: Install BLIS
-      run: sudo apt install -y libblis-dev
+      # Ubuntu ships the OpenMP BLIS with blis.h and cblas.h in its own folders, the library is libblis.so there
+      run: sudo apt install -y libblis-openmp-dev
 
     - name: Build and Run Tests (BLIS)
       run: |
         cd ${GITHUB_WORKSPACE}/test
-        make clean && make -j BLAS_FLAG=BLIS BLAS_INC=-I/usr/include/blis BLAS_LIB="-lblis-openmp -lm -fopenmp" GTEST_DIR=/usr/local GTEST_LIB="-L/usr/local/lib -lgtest"
+        make clean && make -j BLAS_FLAG=BLIS BLAS_INC=-I/usr/include/x86_64-linux-gnu/blis-openmp BLAS_LIB="-L/usr/lib/x86_64-linux-gnu/blis-openmp -Wl,-rpath,/usr/lib/x86_64-linux-gnu/blis-openmp -lblis -lm -fopenmp" GTEST_DIR=/usr/local GTEST_LIB="-L/usr/local/lib -lgtest"
         ./bin/main
 
     - name: Build and Run Python Wrapper Tests (OpenBLAS)
