@@ -28,28 +28,36 @@ namespace tlib::ttm
 /**
  * \brief Implements a mode-q tensor-times-matrix multiplication
  *
- *  C( [k1, j, k2] ) =  A ( [k1,iq,k2] ) * B (j,iq) with k1=(i{1},...,i{q-1}), k2=(i{q+1},...,i{p})
+ *  C( [k1, j, k2] ) =  sum_iq A ( [k1,iq,k2] ) * B (j,iq) with k1=(i{1},...,i{q-1}), k2=(i{q+1},...,i{p})
  *
- * @tparam value_t           type of the elements which is usually an floating point type, i.e. float, double or int
- * @tparam size_t size       type of the extents, strides and layout elements which is usually std::size_t
- * @tparam execution_policy  type of the execution policy which can be tlib::execution::seq, tlib::execution::par or tlib::execution::blas.
- * @tparam slicing_policy    type of the slicing policy which can be tlib::slicing::small or tlib::slicing::large
- * @tparam fusion_policy     type of the loop fusion policy which can be tlib::loop_fusion::none, tlib::loop_fusion::outer or tlib::loop_fusion::all
+ * A and C are tensors or subtensors that are contiguous but cut: the first mode of the layout has stride 1 and the
+ * strides grow along the layout without overlap, w{pi{r+1}} >= w{pi{r}} * n{pi{r}}. Dense tensors satisfy it with equality.
+ * Every other stride layout, such as a step in the first mode or a negative stride, throws std::runtime_error.
+ * B is a dense matrix in the layout pib = (1,2) or (2,1) that has nb = (n{C,q}, n{A,q}) elements.
+ *
+ * @tparam value_t           type of the elements, float or double
+ * @tparam size_t            type of the extents, strides and layout elements which is usually std::size_t
+ * @tparam parallel_policy   type of the parallelization, one of tlib::ttm::parallel_policy::sequential, parallel_blas,
+ *                           parallel_loop, parallel_taskloop, parallel_task, parallel_loop_blas, batched_gemm or combined
+ * @tparam slicing_policy    type of the slicing, tlib::ttm::slicing_policy::slice, subtensor or combined
+ * @tparam fusion_policy     type of the loop fusion, tlib::ttm::fusion_policy::none, outer or all
  *
  * \param q  mode of the contraction with 1 <= q <= p
- * \param p  rank of the array A with p > 0.
- * \param a  pointer to the array A.
- * \param na extents of the array A. Length of the tuple must be p.
- * \param wa strides of the array A. Length of the tuple must be p.
- * \param pia permutations of the indices of array A. Length of the tuple must be p.
- * \param b  pointer to the vector b.
- * \param nb extents of the vector b. Length of the tuple must be 1.
- * \param wb strides of the vector b. Length of the tuple must be 1.
- * \param pib permutations of the indices of array B. Length of the tuple must be 1.
- * \param c  pointer to the array C.
- * \param nc extents of the array C. Length of the tuple must be p-1.
- * \param wc strides of the array C. Length of the tuple must be p-1.
+ * \param p  order of the tensors A and C with p > 0.
+ * \param a  pointer to the first element of A.
+ * \param na extents of A. Length of the tuple must be p.
+ * \param wa strides of A in elements. Length of the tuple must be p.
+ * \param pia layout of A, a permutation of 1,...,p. Length of the tuple must be p.
+ * \param b  pointer to the matrix B.
+ * \param nb extents of the matrix B. Length of the tuple must be 2.
+ * \param pib layout of the matrix B, (1,2) for column-major and (2,1) for row-major. Length of the tuple must be 2.
+ * \param c  pointer to the first element of C.
+ * \param nc extents of C, equal to na except nc[q-1] = nb[0]. Length of the tuple must be p.
+ * \param wc strides of C in elements. Length of the tuple must be p.
  *
+ * Loop times BLAS splits (several loop threads that each call a multithreaded gemm) are not supported with
+ * OpenBLAS built with pthreads: its thread pool keeps one global thread count and is not reentrant without USE_LOCKING.
+ * Build OpenBLAS with OpenMP, or use MKL or BLIS, for parallel_loop_blas.
 */
 template<class value_t, class size_t, class parallel_policy, class slicing_policy, class fusion_policy>
 inline void ttm(
@@ -77,17 +85,24 @@ inline void ttm(
 
     if(pia==nullptr) throw std::runtime_error("Error in tlib::tensor_times_matrix: pointer to input tensor permutation vector pia should not be zero.");
 
+    if(pib==nullptr) throw std::runtime_error("Error in tlib::tensor_times_matrix: pointer to the layout vector pib of B should not be zero.");
+    if(!detail::is_valid_layout(pib,pib+2  )) throw std::runtime_error("Error in tlib::tensor_times_matrix: layout vector of B is not valid.");
+
     if(na[q-1] != nb[1]) throw std::runtime_error("Error in tlib::tensor_times_matrix: contraction dimension of A and B are not equal.");
     if(nc[q-1] != nb[0]) throw std::runtime_error("Error in tlib::tensor_times_matrix: free dimension of C and B are not equal.");
 
-	
+    for(unsigned r = 0u; r < p; ++r)
+        if(r != q-1 && na[r] != nc[r])
+            throw std::runtime_error("Error in tlib::tensor_times_matrix: extents of A and C differ in a mode that is not contracted.");
+
     if(!detail::is_valid_shape(na,na+p     )) throw std::runtime_error("Error in tlib::tensor_times_matrix: shape vector of A is not valid.");
     if(!detail::is_valid_shape(nc,nc+p     )) throw std::runtime_error("Error in tlib::tensor_times_matrix: shape vector of C is not valid.");
+    if(!detail::is_valid_shape(nb,nb+2     )) throw std::runtime_error("Error in tlib::tensor_times_matrix: shape vector of B is not valid.");
 
     if(!detail::is_valid_layout(pia,pia+p  )) throw std::runtime_error("Error in tlib::tensor_times_matrix: layout vector of A is not valid.");
 
-    if(!detail::is_valid_strides(pia,pia+p, wa)) throw std::runtime_error("Error in tlib::tensor_times_matrix: stride vector of A is not valid.");
-    if(!detail::is_valid_strides(pia,pia+p, wc)) throw std::runtime_error("Error in tlib::tensor_times_matrix: stride vector of C is not valid.");
+    if(!detail::is_valid_subtensor_strides(pia, na, wa, p)) throw std::runtime_error("Error in tlib::tensor_times_matrix: stride vector of A is not valid, it must be contiguous but may be cut: stride 1 in the first mode of the layout and no overlap.");
+    if(!detail::is_valid_subtensor_strides(pia, nc, wc, p)) throw std::runtime_error("Error in tlib::tensor_times_matrix: stride vector of C is not valid, it must be contiguous but may be cut: stride 1 in the first mode of the layout and no overlap.");
 
     detail::ttm(ep,sp,fp, q,p,   a,na,wa,pia,   b,nb,pib,  c,nc,wc);
 }

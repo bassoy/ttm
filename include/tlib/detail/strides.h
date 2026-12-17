@@ -20,6 +20,10 @@
 #include <algorithm>
 #include <iterator>
 #include <cstddef>
+#include <limits>
+#include <vector>
+#include <array>
+#include <stdexcept>
 
 #include "shape.h"
 #include "layout.h"
@@ -98,6 +102,50 @@ inline bool is_valid_strides(InputIt1 layout_begin, InputIt1 layout_end, InputIt
 		
 	//return std::none_of(layout_begin+1,layout_end, 
 	//	[stride_begin]( auto l ) {return stride_begin[l-2] > stride_begin[l-1];} );
+}
+
+/* @brief Checks the strides of a subtensor whose modes are contiguous but cut
+ *
+ * The mode pi_1 has stride 1, and w_{pi_{r+1}} >= w_{pi_r} * n_{pi_r} holds for every r, so the elements do not overlap.
+ * Equality in all modes is a dense tensor, a larger value cuts the tensor along that mode out of a larger one.
+ * A step in the innermost mode, a zero stride and a stride that is a wrapped negative number are invalid.
+ *
+ * \param pi layout tuple, valid
+ * \param n  extents, all positive
+ * \param w  strides
+ * \param p  order
+*/
+template<class T>
+inline bool is_valid_subtensor_strides(T const*const pi, T const*const n, T const*const w, std::size_t p)
+{
+	if(p == 0u)
+		return false;
+	constexpr auto limit = std::numeric_limits<std::size_t>::max()/2u;
+	for(std::size_t r = 0u; r < p; ++r)
+		if(w[r] == 0u || w[r] > limit)
+			return false;
+	if(w[pi[0]-1] != 1u)
+		return false;
+	for(std::size_t r = 0u; r+1u < p; ++r){
+		auto const k = pi[r]-1, l = pi[r+1]-1;
+		if(n[k] == 0u || w[l]/n[k] < w[k]) // w[l] >= w[k]*n[k] without overflow
+			return false;
+	}
+	return true;
+}
+
+/* @brief Checks if the strides of a valid subtensor are dense, w_{pi_{r+1}} = w_{pi_r} * n_{pi_r} for all r */
+template<class T>
+inline bool is_dense_strides(T const*const pi, T const*const n, T const*const w, std::size_t p)
+{
+	if(w[pi[0]-1] != 1u)
+		return false;
+	for(std::size_t r = 0u; r+1u < p; ++r){
+		auto const k = pi[r]-1, l = pi[r+1]-1;
+		if(w[l] != w[k]*n[k])
+			return false;
+	}
+	return true;
 }
 
 } // namespace tlib::ttm::detail

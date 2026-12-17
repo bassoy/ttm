@@ -75,11 +75,13 @@ namespace tlib::ttm::detail{
 static inline unsigned get_number_cores()
 {
     auto cpus = std::set<int>{};
+#ifdef _OPENMP
     for(int p = 0; p < omp_get_num_places(); ++p){
         auto ids = std::vector<int>(std::size_t(omp_get_place_num_procs(p)));
         omp_get_place_proc_ids(p, ids.data());
         cpus.insert(ids.begin(), ids.end());
     }
+#endif
 #ifdef __linux__
     auto mask = cpu_set_t{};
     CPU_ZERO(&mask);
@@ -108,7 +110,8 @@ static inline unsigned get_number_cores()
 
 
 
-static const unsigned cores = get_number_cores();
+// inline: one object in the program, not one per translation unit
+inline const unsigned cores = get_number_cores();
 
 
 template<class size_t>
@@ -209,29 +212,45 @@ inline thread_split split_threads(unsigned loop_threads, std::size_t iterations)
     return {loop_threads, std::max(1u, cores/loop_threads)};
 }
 
-/* @brief Enables nested parallelism with at least levels active levels and disables MKL dynamic threads until destruction */
+/* @brief Limits the active levels to the active level of the caller plus levels until destruction
+ *
+ * A ttm call sets the limit once, outside of every parallel region it opens, because omp_set_max_active_levels is only
+ * specified there. levels counts the teams below the caller: 1 for the BLAS team of a sequential or single call,
+ * 2 for a loop team and the BLAS teams below it, and one more for the team of a compact placement.
+ * The limit stays unchanged if the caller runs inside a parallel region, then the caller owns it.
+ * static_mkl disables the dynamic threads of MKL, so a loop thread gets the BLAS threads that it asks for.
+*/
 class nested_parallelism
 {
 public:
-    explicit nested_parallelism(int levels = 2)
+    explicit nested_parallelism(int levels = 2, bool static_mkl = true)
     {
 #ifdef _OPENMP
-        levels_ = omp_get_max_active_levels();
-        omp_set_max_active_levels(std::max(levels_, levels));
+        if(!in_parallel()){
+            levels_ = omp_get_max_active_levels();
+            omp_set_max_active_levels(omp_get_active_level() + levels);
+            set_    = true;
+        }
 #endif
 #ifdef USE_MKL
-        dynamic_ = mkl_get_dynamic();
-        mkl_set_dynamic(0);
+        if(static_mkl){
+            dynamic_ = mkl_get_dynamic();
+            mkl_set_dynamic(0);
+            mkl_    = true;
+        }
 #endif
+        (void)levels; (void)static_mkl;
     }
 
     ~nested_parallelism()
     {
 #ifdef _OPENMP
-        omp_set_max_active_levels(levels_);
+        if(set_)
+            omp_set_max_active_levels(levels_);
 #endif
 #ifdef USE_MKL
-        mkl_set_dynamic(dynamic_);
+        if(mkl_)
+            mkl_set_dynamic(dynamic_);
 #endif
     }
 
@@ -239,8 +258,10 @@ public:
     nested_parallelism& operator=(nested_parallelism const&) = delete;
 
 private:
-    [[maybe_unused]] int levels_  = 1;
-    [[maybe_unused]] int dynamic_ = 1;
+    [[maybe_unused]] int  levels_  = 1;
+    [[maybe_unused]] int  dynamic_ = 1;
+    [[maybe_unused]] bool set_     = false;
+    [[maybe_unused]] bool mkl_     = false;
 };
 
 
@@ -305,6 +326,13 @@ struct config
  * 1 gives slices, qh-1 with qh = pi^{-1}(q) the largest subtensors, and 0 stands for qh-1.
  * The remaining modes form two contiguous blocks, inner between the fused modes and q and outer after q.
  * Call i therefore starts at a + (i / inner) * outer stride + (i % inner) * inner stride.
+ *
+ * A and C may be subtensors whose modes are contiguous but cut: stride 1 in the first mode of the layout and
+ * w_{pi_{r+1}} >= w_{pi_r} n_{pi_r}. Then every case runs like case 8: the modes with w_{pi_{r+1}} = w_{pi_r} n_{pi_r}
+ * fuse into the rows (columns for q = pi_1) of the gemm, the BLAS leading dimension is the first stride with a gap,
+ * and a loop runs over all other modes. This plan has no chunks.
+ * Every dimension and leading dimension that goes to the BLAS must fit into an int, a plan throws otherwise.
+ * Only case 6 splits itself into chunks to stay below the limit.
 */
 class plan
 {
@@ -323,14 +351,29 @@ public:
         m_  = nc[q-1];
         nq_ = na[q-1];
 
+        if(!is_dense_strides(pia, na, wa, p) || !is_dense_strides(pia, nc, wc, p)){
+            if(chunks != 1u)
+                throw std::runtime_error("Error in tlib::ttm: chunks are not available for subtensors with gaps between their modes.");
+            plan_cut(fused_modes, q, p, na, wa, pia, nc, wc);
+            return;
+        }
+
         auto const case67 = is_case<6>(p,q,pia) || is_case<7>(p,q,pia);
         if(chunks == 0u || (chunks > 1u && !case67))
             throw std::runtime_error("Error in tlib::ttm: chunks must be at least 1 and may exceed 1 only in cases 6 and 7.");
 
+        auto const nn = std::accumulate(na, na+p, std::size_t{1}, std::multiplies<>()) / nq_;
+        auto const limit = std::size_t(std::numeric_limits<int>::max());
+
+        // the gemm over nn columns of case 6 splits itself if nn exceeds the int range
+        if(case67 && chunks == 1u && nn > limit && is_case<6>(p,q,pia))
+            chunks = unsigned(nn / limit + 1u);
+
         if(case67 && chunks > 1u){
-            nn_ = std::accumulate(na, na+p, std::size_t{1}, std::multiplies<>()) / nq_;
+            nn_ = nn;
             if(chunks > nn_)
                 throw std::runtime_error("Error in tlib::ttm: more chunks than columns or rows to split.");
+            check_blas_int({m_, nq_, (nn_ + chunks - 1u) / chunks, is_case<7>(p,q,pia) ? nn_ : nq_});
             single_ = false;
             first_  = is_case<6>(p,q,pia);
             chunks_ = chunks;
@@ -338,8 +381,10 @@ public:
             return;
         }
 
-        if(!is_case<8>(p,q,pia))
+        if(!is_case<8>(p,q,pia)){
+            check_blas_int({na[0], p > 1u ? std::size_t(na[1]) : std::size_t(1), nq_, m_, nn});
             return;
+        }
 
         single_ = false;
         auto const qh = inverse_mode(pia, pia+p, q);
@@ -349,7 +394,8 @@ public:
             throw std::runtime_error("Error in tlib::ttm: the number of fused modes must lie between 1 and pi^{-1}(q)-1.");
 
         rows_  = product(na, pia, 1, r+1);
-        ld_    = wa[q-1];
+        lda_   = wa[q-1];
+        ldc_   = wc[q-1];
 
         inner_ = product(na, pia, r+1, qh);
         wai_   = wa[pia[r]-1];
@@ -358,6 +404,7 @@ public:
         outer_ = product(na, pia, qh+1, p+1);
         wao_   = wa[pia[qh]-1];
         wco_   = wc[pia[qh]-1];
+        check_blas_int({rows_, m_, nq_, lda_, ldc_});
     }
 
     std::size_t rows()   const { return rows_; }
@@ -371,14 +418,35 @@ public:
     template<class value_t>
     void run_single(const value_t *a, const value_t *b, value_t *c) const
     {
-        if(is_cm_) mtm_cm(q_, p_, a, na_.data(), pia_.data(), b, nb_.data(), c, nc_.data());
-        else       mtm_rm(q_, p_, a, na_.data(), pia_.data(), b, nb_.data(), c, nc_.data());
+        if(cut_)         run_call(0u, a, b, c);
+        else if(is_cm_)  mtm_cm(q_, p_, a, na_.data(), pia_.data(), b, nb_.data(), c, nc_.data());
+        else             mtm_rm(q_, p_, a, na_.data(), pia_.data(), b, nb_.data(), c, nc_.data());
     }
 
-    /* @brief Runs gemm call i of case 8 or chunk i of cases 6 and 7 */
+    /* @brief Runs gemm call i of case 8, of a subtensor with gaps, or chunk i of cases 6 and 7 */
     template<class value_t>
     void run_call(std::size_t i, const value_t *a, const value_t *b, value_t *c) const
     {
+        if(cut_){
+            auto oa = std::size_t{0}, oc = std::size_t{0};
+            for(auto const& d : loops_){
+                auto const k = i % d.n;
+                i /= d.n;
+                oa += k*d.wa;
+                oc += k*d.wc;
+            }
+            auto const aa = a + oa;
+            auto const cc = c + oc;
+            if(rows_form_){
+                if(is_cm_) gemm_col_tr2::run<value_t>(aa, b, cc,   rows_, m_, nq_,   lda_, m_, ldc_);
+                else       gemm_row    ::run<value_t>(b, aa, cc,   m_, rows_, nq_,   nq_, lda_, ldc_);
+            }
+            else{
+                if(is_cm_) gemm_col    ::run<value_t>(b, aa, cc,   m_, rows_, nq_,   m_, lda_, ldc_);
+                else       gemm_row_tr2::run<value_t>(aa, b, cc,   rows_, m_, nq_,   lda_, nq_, ldc_);
+            }
+            return;
+        }
         if(chunks_ > 1u){
             auto const j = i*nn_/chunks_, n = (i+1)*nn_/chunks_ - j;
             if(first_ && is_cm_)  gemm_col    ::run<value_t>(b, a+j*nq_, c+j*m_,   m_, n, nq_,   m_, nq_, m_);   // C(m,n) = B(m,nq) A(nq,n)
@@ -390,16 +458,90 @@ public:
         auto const k = i / inner_, j = i % inner_;
         auto const aa = a + k*wao_ + j*wai_;
         auto const cc = c + k*wco_ + j*wci_;
-        if(is_cm_) gemm_col_tr2::run<value_t>(aa, b, cc,   rows_, m_, nq_,   ld_, m_, ld_);
-        else       gemm_row    ::run<value_t>(b, aa, cc,   m_, rows_, nq_,   nq_, ld_, ld_);
+        if(is_cm_) gemm_col_tr2::run<value_t>(aa, b, cc,   rows_, m_, nq_,   lda_, m_, ldc_);
+        else       gemm_row    ::run<value_t>(b, aa, cc,   m_, rows_, nq_,   nq_, lda_, ldc_);
     }
 
 private:
+    struct loop_dim { std::size_t n, wa, wc; };
+
+    /* Plans a subtensor with gaps between its modes, see the class description
+     *
+     * rows_form_: modes before q fuse into the rows of an (rows x nq) operand, the other modes loop.
+     * Otherwise q = pi_1 and the modes after q fuse into the columns of an (nq x cols) operand, held in rows_.
+    */
+    template<class size_t>
+    void plan_cut(unsigned fused_modes, unsigned q, unsigned p,
+                  size_t const*const na, size_t const*const wa, size_t const*const pia,
+                  size_t const*const nc, size_t const*const wc)
+    {
+        cut_ = true;
+        auto const qh = inverse_mode(pia, pia+p, q);   // one-based position of q in the layout
+        auto const mode = [&](unsigned pos){ return std::size_t(pia[pos]-1u); };   // zero-based pos
+        // modes at positions pos and pos+1 are adjacent in the memory of A and of C
+        auto const fusable = [&](unsigned pos){
+            auto const k = mode(pos), l = mode(pos+1);
+            return wa[l] == wa[k]*na[k] && wc[l] == wc[k]*nc[k];
+        };
+        auto const add_loop = [&](unsigned pos){ loops_.push_back({std::size_t(na[mode(pos)]), std::size_t(wa[mode(pos)]), std::size_t(wc[mode(pos)])}); };
+
+        rows_form_ = qh > 1u;
+        rows_ = 1u;
+        unsigned first_loop = 0u;
+        if(rows_form_){
+            // positions 0..qh-2 lie before q
+            auto fused = 1u;
+            while(fused < qh-1u && fusable(fused-1u))
+                ++fused;
+            if(fused_modes != 0u){
+                if(fused_modes >= qh)
+                    throw std::runtime_error("Error in tlib::ttm: the number of fused modes must lie between 1 and pi^{-1}(q)-1.");
+                fused = std::min(fused, fused_modes);
+            }
+            for(unsigned pos = 0u; pos < fused; ++pos)
+                rows_ *= na[mode(pos)];
+            lda_ = wa[q-1];
+            ldc_ = wc[q-1];
+            for(unsigned pos = fused; pos+1u < qh; ++pos)
+                add_loop(pos);
+            inner_ = 1u;
+            for(auto const& d : loops_)
+                inner_ *= d.n;
+            first_loop = qh;   // positions after q
+        }
+        else if(p == 1u){
+            rows_ = 1u;
+            lda_  = nq_;
+            ldc_  = m_;
+        }
+        else{
+            // positions 1..p-1 lie after q = pi_1
+            auto fused = 1u;
+            while(fused+1u < p && fusable(fused))
+                ++fused;
+            for(unsigned pos = 1u; pos <= fused; ++pos)
+                rows_ *= na[mode(pos)];
+            lda_ = wa[mode(1u)];
+            ldc_ = wc[mode(1u)];
+            first_loop = fused+1u;
+        }
+        for(unsigned pos = first_loop; pos < p; ++pos)
+            add_loop(pos);
+        outer_ = 1u;
+        for(auto const& d : loops_)
+            outer_ *= d.n;
+        outer_ /= inner_;
+        single_ = calls() == 1u;
+        check_blas_int({rows_, m_, nq_, lda_, ldc_});
+    }
+
     unsigned q_, p_;
     std::vector<std::size_t> na_, pia_, nb_, nc_;
     bool is_cm_;
     bool single_ = true;
-    std::size_t rows_ = 0, m_ = 0, nq_ = 0, ld_ = 0;
+    bool cut_ = false, rows_form_ = true;
+    std::vector<loop_dim> loops_;       // subtensor with gaps, from the innermost loop to the outermost
+    std::size_t rows_ = 0, m_ = 0, nq_ = 0, lda_ = 0, ldc_ = 0;
     std::size_t nn_ = 0, chunks_ = 1;   // cases 6 and 7
     bool first_ = false;                // q = pi_1 (case 6), otherwise q = pi_p (case 7)
     std::size_t outer_ = 1, inner_ = 1;
@@ -426,8 +568,6 @@ inline void execute_spread(plan const& pl, config const& cf, const value_t *a, c
             pl.run_call(i, a, b, c);
         return;
     }
-
-    auto const nested = nested_parallelism{};
 
     #pragma omp parallel num_threads(cf.loop_threads) proc_bind(spread)
     {
@@ -471,6 +611,7 @@ inline void execute_spread(plan const& pl, config const& cf, const value_t *a, c
  * at least T neighbouring places. Only thread 0 works, so the plan runs inside the first block.
  * The other members wait at the barrier: letting them sleep would cost a wake-up of about 5 us per call.
  * One thread runs on the first place either way.
+ * The limit of the active levels is set here, before the first parallel region, and not inside a region.
 */
 template<class value_t>
 inline void execute(plan const& pl, config const& cf, const value_t *a, const value_t *b, value_t *c)
@@ -479,14 +620,21 @@ inline void execute(plan const& pl, config const& cf, const value_t *a, const va
     if(threads > cores)
         throw std::runtime_error("Error in tlib::ttm: loop threads times BLAS threads exceed the cores.");
 
+    auto const loops = !pl.single() && cf.sched != schedule::sequential && cf.loop_threads > 1u;
+
     if(cf.place == placement::spread || threads == cores || threads == 1u){
+        // one team below the caller for the BLAS, two if a loop team opens first
+        auto const nested = nested_parallelism{loops ? 2 : 1, loops};
         execute_spread(pl, cf, a, b, c);
         return;
     }
 
-    auto const nested = nested_parallelism{3};
+    // the limit counts the compact team, the loop team and one BLAS team below it
+    auto const nested = nested_parallelism{loops ? 3 : 2, true};
     #pragma omp parallel num_threads(cores/threads) proc_bind(spread)
+#ifdef _OPENMP
     if(omp_get_thread_num() == 0)
+#endif
         execute_spread(pl, cf, a, b, c);
 }
 
@@ -566,6 +714,10 @@ inline void ttm(
         value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
+    // batched_gemm takes dense tensors: its batch strides and leading dimensions assume w_{pi_{r+1}} = w_{pi_r} n_{pi_r}
+    if(!is_dense_strides(pia, na, wa, p) || !is_dense_strides(pia, nc, wc, p))
+        throw std::runtime_error("Error in tlib::ttm: batched_gemm needs dense tensors, not subtensors with gaps between their modes.");
+
     auto is_cm = pib[0] == 1;
 
     set_blas_threads_max();
@@ -638,6 +790,9 @@ inline void ttm(
         else{
             cblas_sgemm_batch (L,Ta.data(),Tb.data(), Ma.data(),Na.data(),Ka.data(), ALPHAa.data(), (const value_t**)Aa.data(),LDAa.data(), (const value_t**)Ba.data(),LDBa.data(), BETAa.data(), Ca.data(),LDCa.data(), gcount, gsize.data());
         }
+#else
+        // case 8 has no batched call without MKL: fail instead of leaving C untouched
+        throw std::runtime_error("Error in tlib::ttm: batched_gemm for case 8 needs MKL (cblas_dgemm_batch), build with USE_MKL.");
 #endif
     }
 }
@@ -654,8 +809,16 @@ inline void ttm(
         value_t *c, size_t const*const nc, size_t const*const wc
         )
 {
+    // subtensors with gaps between their modes run through the plan, which loops over the gaps
+    if(!is_dense_strides(pia, na, wa, p) || !is_dense_strides(pia, nc, wc, p)){
+        ttm(parallel_policy::parallel_loop_blas, slicing_policy::subtensor, fusion_policy::all,
+            q, p,
+            a, na, wa, pia,
+            b, nb,     pib,
+            c, nc, wc );
+        return;
+    }
 
-    
     if(!is_case<8>(p,q,pia)){
         auto is_cm = pib[0] == 1;
         set_blas_threads_max();
