@@ -128,13 +128,14 @@ inline void check_cut_subtensors(const std::size_t init, const std::size_t steps
             auto want = std::vector<value_type>(gt::product(big_c), value_type(-7));
             auto got  = want;
             gt::ttm_naive<value_type>(q, na, wa, a.data()+start_a, nb, pib, b, nc, wc, want.data()+start_c);
+            // a trial without extra elements in any mode gives dense tensors, which the dense tests cover
+            auto const dense = detail::is_dense_strides(pia.data(), na.data(), wa.data(), rank) && detail::is_dense_strides(pia.data(), nc.data(), wc.data(), rank);
             if constexpr (std::is_same_v<execution_policy, parallel_policy::batched_gemm_t>){
-                EXPECT_THROW((call_ttm<value_type, execution_policy, slicing_policy, fusion_policy>(q, rank, a.data()+start_a, na, wa, pia, b, nb, pib, got.data()+start_c, nc, wc)), std::runtime_error)
-                    << "a subtensor with gaps must be refused by batched_gemm";
+                if(!dense)
+                    EXPECT_THROW((call_ttm<value_type, execution_policy, slicing_policy, fusion_policy>(q, rank, a.data()+start_a, na, wa, pia, b, nb, pib, got.data()+start_c, nc, wc)), std::runtime_error)
+                        << "a subtensor with gaps must be refused by batched_gemm";
                 continue;
             }
-            auto const dense = detail::is_dense_strides(pia.data(), na.data(), wa.data(), rank) && detail::is_dense_strides(pia.data(), nc.data(), wc.data(), rank);
-            (void)dense;
             call_ttm<value_type, execution_policy, slicing_policy, fusion_policy>(q, rank, a.data()+start_a, na, wa, pia, b, nb, pib, got.data()+start_c, nc, wc);
             auto message = std::string{};
             EXPECT_TRUE(gt::close_to(got, want, message)) << message << ", q=" << q << ", B " << (pib[0]==1u ? "column" : "row") << "-major";
@@ -624,6 +625,41 @@ TEST(BlasLevels, CountFromTheActiveLevel)
         EXPECT_EQ(inner[t], 2);
         EXPECT_EQ(nested[t], 1);
         EXPECT_EQ(restored[t], set);
+    }
+    omp_set_max_active_levels(saved);
+}
+
+// ttm raises the limit to the levels it needs, counted from the active level, and never lowers a higher limit of the caller
+TEST(BlasLevels, NestedParallelismNeverLowersTheLimit)
+{
+    auto const saved = omp_get_max_active_levels();
+    omp_set_max_active_levels(5);
+    {
+        auto const nested = detail::nested_parallelism{2};
+        EXPECT_EQ(omp_get_max_active_levels(), 5);
+    }
+    EXPECT_EQ(omp_get_max_active_levels(), 5);
+    omp_set_max_active_levels(1);
+    {
+        auto const nested = detail::nested_parallelism{3};
+        EXPECT_EQ(omp_get_max_active_levels(), 3);
+    }
+    EXPECT_EQ(omp_get_max_active_levels(), 1);
+    // inside a team of the caller each thread counts from its active level and gets its own value back
+    omp_set_max_active_levels(2);
+    int inside[2] = {}, restored[2] = {};
+    #pragma omp parallel num_threads(2)
+    {
+        auto const t = omp_get_thread_num();
+        {
+            auto const nested = detail::nested_parallelism{2};
+            inside[t] = omp_get_max_active_levels();
+        }
+        restored[t] = omp_get_max_active_levels();
+    }
+    for(auto t : {0, 1}){
+        EXPECT_EQ(inside[t], 3);   // active level 1 plus 2
+        EXPECT_EQ(restored[t], 2);
     }
     omp_set_max_active_levels(saved);
 }
